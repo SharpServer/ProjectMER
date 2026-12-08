@@ -17,6 +17,15 @@ public class TeleportObject : MonoBehaviour, ITeleporter
 	HashSet<uint> ITeleporter.IgnoredPlayers => _ignoredPlayers;
 	ITeleporter? ITeleporter.GetTarget() => GetRandomTarget();
 
+	bool ITeleporter.SharesProximityVoice => TryInitialize() && Base.ShareProximityVoice;
+
+	bool ITeleporter.LinksTo(ITeleporter other) =>
+		other is TeleportObject target && Base.Targets?.Contains(target._mapEditorObject.Id) == true;
+
+	private void OnEnable() => TeleporterVoice.Register(this);
+
+	private void OnDisable() => TeleporterVoice.Unregister(this);
+
 	private void Start()
 	{
 		TryInitialize();

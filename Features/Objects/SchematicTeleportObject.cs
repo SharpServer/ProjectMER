@@ -18,6 +18,8 @@ public class SchematicTeleportObject : MonoBehaviour, ITeleporter
 
     public float Cooldown = 5f;
 
+    public bool ShareProximityVoice = true;
+
     private BoxCollider? _trigger;
     private readonly HashSet<uint> _ignoredPlayers = [];
 
@@ -27,6 +29,11 @@ public class SchematicTeleportObject : MonoBehaviour, ITeleporter
     HashSet<uint> ITeleporter.IgnoredPlayers => _ignoredPlayers;
     ITeleporter? ITeleporter.GetTarget() => GetRandomTarget();
 
+    bool ITeleporter.SharesProximityVoice => ShareProximityVoice;
+
+    bool ITeleporter.LinksTo(ITeleporter other) =>
+        other is SchematicTeleportObject target && Targets?.Contains(target.Id) == true;
+
     private void Awake()
     {
         TryGetComponent(out _trigger);
@@ -35,11 +42,13 @@ public class SchematicTeleportObject : MonoBehaviour, ITeleporter
     private void OnEnable()
     {
         Instances.Add(this);
+        TeleporterVoice.Register(this);
     }
 
     private void OnDisable()
     {
         Instances.Remove(this);
+        TeleporterVoice.Unregister(this);
     }
 
     private void FixedUpdate()

@@ -26,5 +26,7 @@ public class SchematicTeleportData
 
     public float Cooldown { get; set; } = 5f;
 
+    public bool ShareProximityVoice { get; set; } = true;
+
     public Vector3 TriggerScale { get; set; } = Vector3.one;
 }

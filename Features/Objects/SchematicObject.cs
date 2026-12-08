@@ -630,6 +630,7 @@ public class SchematicObject : MonoBehaviour
             teleportComponent.Id = teleportData.Id;
             teleportComponent.Targets = teleportData.Targets;
             teleportComponent.Cooldown = teleportData.Cooldown;
+            teleportComponent.ShareProximityVoice = teleportData.ShareProximityVoice;
 
             ObjectFromId[teleportData.ObjectId] = teleportGo.transform;
         }

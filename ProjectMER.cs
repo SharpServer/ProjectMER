@@ -10,6 +10,7 @@ using ProjectMER.Configs;
 using ProjectMER.Events.Handlers.Internal;
 using ProjectMER.Features;
 using ProjectMER.Features.Extensions;
+using ProjectMER.Features.Objects;
 
 namespace ProjectMER;
 
@@ -95,6 +96,7 @@ public class ProjectMER : Plugin<Config>
 		CustomHandlersManager.RegisterEventsHandler(LockerEventsHandler);
 		PrimitiveOptimizationManager.Start();
 		CullingManager.Start();
+		TeleporterVoice.Start();
 
 		if (Config!.EnableFileSystemWatcher)
 		{
@@ -149,6 +151,7 @@ public class ProjectMER : Plugin<Config>
 	public override void Disable()
 	{
 		Events.Handlers.Internal.GenericEventsHandler.ClearEditorState();
+		TeleporterVoice.Stop();
 		CullingManager.Stop();
 		// Plugin hot-unload is rare, but surviving schematics must remain valid after our
 		// client-only IDs disappear. Restore native objects even if this is a one-time burst.

@@ -70,7 +70,7 @@ public class SerializablePrefabMarker : SerializableObject, IIndicatorDefinition
         Vector3 position = room.GetAbsolutePosition(Position);
         Quaternion rotation = room.GetAbsoluteRotation(Rotation);
 
-        primitive.NetworkPrimitiveType = PrimitiveType.Cube;
+        primitive.NetworkPrimitiveType = AdminToys.PrimitiveToyType.Cube;
         primitive.NetworkPrimitiveFlags = PrimitiveFlags.Visible;
         primitive.NetworkMaterialColor = new Color(1f, 0.5f, 0f, 0.65f);
         primitive.transform.localScale = Vector3.one * 0.4f;
@@ -97,11 +97,8 @@ public class SerializablePrefabMarker : SerializableObject, IIndicatorDefinition
         gameObject.transform.SetPositionAndRotation(position, rotation);
         gameObject.transform.localScale = Scale;
 
-        if (!gameObject.TryGetComponent(out StructurePositionSync structurePositionSync))
-            return;
-
-        structurePositionSync.Network_position = position;
-        structurePositionSync.Network_rotationY = (sbyte)Mathf.RoundToInt(rotation.eulerAngles.y / 5.625f);
+        if (gameObject.TryGetComponent(out SpawnableStructure structure))
+            StructureTransformSync.Attach(structure);
     }
 
     private static void ResyncNetworkObject(GameObject gameObject)

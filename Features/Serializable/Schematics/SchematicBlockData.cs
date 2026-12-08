@@ -1,5 +1,6 @@
 using AdminToys;
 using Interactables.Interobjects.DoorUtils;
+using InventorySystem.Items;
 using InventorySystem.Items.Firearms.Attachments;
 using LabApi.Features.Wrappers;
 using MapGeneration.Distributors;
@@ -93,9 +94,9 @@ public class SchematicBlockData
 		// StructurePositionSync（ロッカー等の構造物）はクライアント側の設置位置を決めるため、
 		// ブロックの座標を適用したあとに書き込む必要がある。
 		// マップ配置ロッカー（SerializableLocker）も同じ順序で処理している。
-		if (gameObject.TryGetComponent(out StructurePositionSync structurePositionSync))
+		if (gameObject.TryGetComponent(out SpawnableStructure structure))
 		{
-			StructureTransformSync.Attach(structurePositionSync);
+			StructureTransformSync.Attach(structure);
 		}
 
 		if (gameObject.TryGetComponent(out AdminToyBase adminToyBase))
@@ -162,7 +163,7 @@ public class SchematicBlockData
 	{
 		PrimitiveObjectToy primitive = GameObject.Instantiate(PrefabManager.PrimitiveObject);
 
-		primitive.NetworkPrimitiveType = primitiveType;
+		primitive.NetworkPrimitiveType = (AdminToys.PrimitiveToyType)primitiveType;
 		primitive.NetworkMaterialColor = colorOverride ?? Properties["Color"].ToString().GetColorFromString();
 
 		PrimitiveFlags primitiveFlags;
@@ -320,6 +321,8 @@ public class SchematicBlockData
 		interactable.NetworkShape = (InvisibleInteractableToy.ColliderShape)Convert.ToInt32(Properties["Shape"]);
 		interactable.NetworkInteractionDuration = Convert.ToSingle(Properties["InteractionDuration"]);
 		interactable.NetworkIsLocked = Properties.TryGetValue("IsLocked", out object isLocked) && Convert.ToBoolean(isLocked);
+		if (Properties.TryGetValue("HintDisplayName", out object hintDisplayName))
+			InteractableHintMetadata.SetDisplayName(interactable, hintDisplayName as string);
 
 		return interactable.gameObject;
 	}

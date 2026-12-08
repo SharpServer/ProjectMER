@@ -32,7 +32,7 @@ public class SerializableEventInvokeMarker : SerializableObject, IIndicatorDefin
     public GameObject SpawnOrUpdateIndicator(Room room, GameObject? instance = null)
     {
         PrimitiveObjectToy primitive = instance == null ? UnityEngine.Object.Instantiate(PrefabManager.PrimitiveObject) : instance.GetComponent<PrimitiveObjectToy>();
-        primitive.NetworkPrimitiveType = UnityEngine.PrimitiveType.Sphere;
+        primitive.NetworkPrimitiveType = AdminToys.PrimitiveToyType.Sphere;
         primitive.NetworkPrimitiveFlags = PrimitiveFlags.Visible;
         primitive.NetworkMaterialColor = new Color(1f, 0.55f, 0f, 0.75f);
         primitive.transform.localScale = Vector3.one * Mathf.Max(0.1f, Distance * 2f);

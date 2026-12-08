@@ -5,11 +5,11 @@ namespace ProjectMER.Events.Handlers;
 
 public static class CustomHitbox
 {
-    public static event LabEventHandler<CustomHitboxDamagingEventArgs> Damaging;
-    public static event LabEventHandler<CustomHitboxDamagedEventArgs> Damaged;
-    public static event LabEventHandler<CustomHitboxDiedEventArgs> Died;
+    public static LabEvent<CustomHitboxDamagingEventArgs> Damaging = new();
+    public static LabEvent<CustomHitboxDamagedEventArgs> Damaged = new();
+    public static LabEvent<CustomHitboxDiedEventArgs> Died = new();
 
-    internal static void OnDamaging(CustomHitboxDamagingEventArgs ev) => Damaging.InvokeEvent(ev);
-    internal static void OnDamaged(CustomHitboxDamagedEventArgs ev) => Damaged.InvokeEvent(ev);
-    internal static void OnDied(CustomHitboxDiedEventArgs ev) => Died.InvokeEvent(ev);
+    internal static void OnDamaging(CustomHitboxDamagingEventArgs ev) => Damaging.Invoke(ev);
+    internal static void OnDamaged(CustomHitboxDamagedEventArgs ev) => Damaged.Invoke(ev);
+    internal static void OnDied(CustomHitboxDiedEventArgs ev) => Died.Invoke(ev);
 }

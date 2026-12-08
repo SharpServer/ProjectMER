@@ -37,7 +37,7 @@ public class SerializablePrimitive : SerializableObject
 		primitive.NetworkMovementSmoothing = 60;
 
 		primitive.NetworkMaterialColor = Color.GetColorFromString();
-		primitive.NetworkPrimitiveType = PrimitiveType;
+		primitive.NetworkPrimitiveType = (AdminToys.PrimitiveToyType)PrimitiveType;
 		primitive.NetworkPrimitiveFlags = PrimitiveFlags;
 
 		if (instance == null)

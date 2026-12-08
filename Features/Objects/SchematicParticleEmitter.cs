@@ -80,7 +80,7 @@ public sealed class SchematicParticleEmitter : MonoBehaviour
 		for (int i = 0; i < _toys.Length; i++)
 		{
 			PrimitiveObjectToy toy = Instantiate(PrefabManager.PrimitiveObject);
-			toy.NetworkPrimitiveType = _primitiveType;
+			toy.NetworkPrimitiveType = (AdminToys.PrimitiveToyType)_primitiveType;
 			toy.NetworkPrimitiveFlags = PrimitiveFlags.None;
 			toy.NetworkMaterialColor = Color.clear;
 			toy.NetworkIsStatic = false;

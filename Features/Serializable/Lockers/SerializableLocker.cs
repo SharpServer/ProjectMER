@@ -57,9 +57,9 @@ public class SerializableLocker : SerializableObject
 		locker.transform.SetPositionAndRotation(position, rotation);
 		locker.transform.localScale = Scale;
 
-		if (locker.TryGetComponent(out StructurePositionSync structurePositionSync))
+		if (locker.TryGetComponent(out SpawnableStructure structure))
 		{
-			StructureTransformSync.Attach(structurePositionSync);
+			StructureTransformSync.Attach(structure);
 		}
 
 		LabApiLocker labApiLocker = LabApiLocker.Get(locker);

@@ -1,4 +1,5 @@
 using Interactables.Interobjects.DoorUtils;
+using InventorySystem.Items;
 using InventorySystem.Items.Pickups;
 using LabApiAmmoPickup = LabApi.Features.Wrappers.AmmoPickup;
 using LabApiPickup = LabApi.Features.Wrappers.Pickup;

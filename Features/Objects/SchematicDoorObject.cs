@@ -76,8 +76,8 @@ public class SchematicDoorObject : MonoBehaviour
 
         NetworkServer.UnSpawn(DoorGameObject);
         DoorGameObject.transform.SetPositionAndRotation(transform.position, transform.rotation);
-        if (DoorGameObject.TryGetComponent(out StructurePositionSync structure))
-            StructureTransformSync.Attach(structure);
+        if (DoorGameObject.TryGetComponent(out NetworkIdentity doorIdentity))
+            StructureTransformSync.Attach(doorIdentity);
         NetworkServer.Spawn(DoorGameObject);
     }
 

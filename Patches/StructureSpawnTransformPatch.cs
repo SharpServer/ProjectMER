@@ -8,7 +8,7 @@ using UnityEngine;
 namespace ProjectMER.Patches;
 
 /// <summary>Native structures never restore their schematic parent on clients.</summary>
-[HarmonyPatch(typeof(NetworkServer), nameof(NetworkServer.SendSpawnMessage))]
+[HarmonyPatch(typeof(NetworkServer), "SendSpawnMessage")]
 internal static class StructureSpawnTransformPatch
 {
     private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)

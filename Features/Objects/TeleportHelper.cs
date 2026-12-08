@@ -195,7 +195,7 @@ internal static class TeleportHelper
 	private static float GetPlayerRadius(IFpcRole fpcRole)
 	{
 		FirstPersonMovementModule module = fpcRole.FpcModule;
-		if (module.CharControllerSet && module.CharController != null)
+		if (module.CharController != null)
 			return module.CharController.radius + module.CharController.skinWidth + PlayerRadiusPadding;
 
 		return DefaultPlayerRadius + PlayerRadiusPadding;
@@ -311,4 +311,8 @@ internal interface ITeleporter
 	HashSet<uint> IgnoredPlayers { get; }
 
 	ITeleporter? GetTarget();
+
+	bool SharesProximityVoice { get; }
+
+	bool LinksTo(ITeleporter other);
 }

@@ -12,13 +12,13 @@ public static class EventInvoke
     /// <summary>
     /// Raised whenever <see cref="Invoke"/> is called or an EventInvokeMarker is entered.
     /// </summary>
-    public static event LabEventHandler<EventInvokedEventArgs> Invoked;
+    public static LabEvent<EventInvokedEventArgs> Invoked = new();
 
     /// <summary>
     /// Raises a named event for subscribers.
     /// </summary>
     public static void Invoke(string name, Player? player = null, object? source = null, object? data = null)
     {
-        Invoked.InvokeEvent(new EventInvokedEventArgs(name, player, source, data));
+        Invoked.Invoke(new EventInvokedEventArgs(name, player, source, data));
     }
 }

@@ -36,7 +36,7 @@ public class SerializableDoor : SerializableObject
 		doorVariant.transform.localScale = Scale;
 		_prevType = DoorType;
 		SetupDoor(doorVariant);
-		if (doorVariant.TryGetComponent(out StructurePositionSync structure))
+		if (doorVariant.TryGetComponent(out SpawnableStructure structure))
 		{
 			StructureTransformSync.Attach(structure);
 			NetworkServer.UnSpawn(instance);
@@ -59,7 +59,7 @@ public class SerializableDoor : SerializableObject
 			doorVariant.gameObject.name = name;
 
 		doorVariant.transform.localScale = Scale;
-		if (doorVariant.TryGetComponent(out StructurePositionSync structure))
+		if (doorVariant.TryGetComponent(out SpawnableStructure structure))
 			StructureTransformSync.Attach(structure);
 		_prevType = DoorType;
 		SetupDoor(doorVariant);

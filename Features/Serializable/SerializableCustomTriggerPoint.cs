@@ -33,7 +33,7 @@ public class SerializableCustomTriggerPoint : SerializableObject, IIndicatorDefi
 		Vector3 position = room.GetAbsolutePosition(Position);
 		Quaternion rotation = room.GetAbsoluteRotation(Rotation);
 
-		primitive.NetworkPrimitiveType = UnityEngine.PrimitiveType.Sphere;
+		primitive.NetworkPrimitiveType = AdminToys.PrimitiveToyType.Sphere;
 		primitive.NetworkPrimitiveFlags = PrimitiveFlags.Visible;
 		primitive.NetworkMaterialColor = new Color(1f, 0f, 1f, 0.75f);
 		primitive.transform.localScale = Vector3.one * 0.35f;

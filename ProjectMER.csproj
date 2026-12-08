@@ -40,14 +40,23 @@
     <Reference Include="UnityEngine.AssetBundleModule" HintPath="$(SLRefs)\UnityEngine.AssetBundleModule.dll" />
     <Reference Include="UnityEngine.PhysicsModule" HintPath="$(SLRefs)\UnityEngine.PhysicsModule.dll" />
     <Reference Include="Unity.TextMeshPro" HintPath="$(SLRefs)\Unity.TextMeshPro.dll" />
-    <Reference Include="Mirror" HintPath="$(SLRefs)\Mirror.dll" />
-    <Reference Include="Assembly-CSharp" HintPath="$(SLRefs)\Assembly-CSharp-Publicized.dll" />
+    <Reference Include="Mirror" HintPath="$(SLRefs)\Mirror.dll" Publicize="true" />
+    <Reference Include="Northwood.SCPSL" HintPath="$(SLRefs)\Northwood.SCPSL-Publicized.dll" />
+    <Reference Include="Assembly-CSharp" HintPath="$(SLRefs)\Assembly-CSharp.dll" />
     <Reference Include="Assembly-CSharp-firstpass" HintPath="$(SLRefs)\Assembly-CSharp-firstpass.dll" />
-	  <Reference Include="CommandSystem.Core" HintPath="$(SLRefs)\CommandSystem.Core.dll" />
+    <Reference Include="DigitalDust" HintPath="$(SLRefs)\DigitalDust.dll" />
+    <Reference Include="LiteNetLib4Mirror" HintPath="$(SLRefs)\LiteNetLib4Mirror.dll" Publicize="true" />
+    <Reference Include="Northwood.Versioning" HintPath="$(SLRefs)\Northwood.Versioning.dll" />
+    <Reference Include="Utf8Json" HintPath="$(SLRefs)\Utf8Json.dll" />
+    <Reference Include="CommandSystem.Core" HintPath="$(SLRefs)\CommandSystem.Core.dll" />
     <Reference Include="YamlDotNet" HintPath="$(SLRefs)\YamlDotNet.dll" />
     <Reference Include="NorthwoodLib" HintPath="$(SLRefs)\NorthwoodLib.dll" />
     <Reference Include="Pooling" HintPath="$(SLRefs)\Pooling.dll" />
     <Reference Include="LabApi" HintPath="$(SLRefs)\LabApi.dll" />
+    <Reference Include="Exiled.API" HintPath="$(SLRefs)\Exiled.API.dll" Private="False" />
+    <Reference Include="Exiled.Events" HintPath="$(SLRefs)\Exiled.Events.dll" Private="False" />
+    <Reference Include="Exiled.CustomItems" HintPath="$(SLRefs)\Exiled.CustomItems.dll" Private="False" />
+    <Reference Include="Exiled.Permissions" HintPath="$(SLRefs)\Exiled.Permissions.dll" Private="False" />
     <Reference Include="HintServiceMeow-Exiled" HintPath="$(SLRefs)\HintServiceMeow-Exiled.dll">
       <Private>False</Private>
     </Reference>
@@ -68,8 +77,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="ExMod.Exiled" Version="9.14.2" />
-    <PackageReference Include="Lib.Harmony" Version="2.3.6" />
+    <PackageReference Include="BepInEx.AssemblyPublicizer.MSBuild" Version="0.4.3" PrivateAssets="all" ExcludeAssets="runtime" ReferenceOutputAssembly="false" Private="true" />
+    <PackageReference Include="Lib.Harmony" Version="2.4.3" />
   </ItemGroup>
 
   <!--

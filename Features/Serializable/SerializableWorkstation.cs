@@ -26,10 +26,9 @@ public class SerializableWorkstation : SerializableObject
 
 		workstation.NetworkStatus = (byte)(IsInteractable ? 0 : 4);
 
-		if (workstation.TryGetComponent(out StructurePositionSync structurePositionSync))
+		if (workstation.TryGetComponent(out SpawnableStructure structure))
 		{
-			structurePositionSync.Network_position = workstation.transform.position;
-			structurePositionSync.Network_rotationY = (sbyte)Mathf.RoundToInt(workstation.transform.rotation.eulerAngles.y / 5.625f);
+			StructureTransformSync.Attach(structure);
 		}
 
 		NetworkServer.UnSpawn(workstation.gameObject);

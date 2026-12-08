@@ -1,9 +1,11 @@
 using System;
 using AdminToys;
+using Exiled.API.Enums;
 using LabApi.Features.Wrappers;
 using Mirror;
 using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Interfaces;
+using ProjectMER.Features.Objects;
 using UnityEngine;
 using static AdminToys.InvisibleInteractableToy;
 using PrimitiveObjectToy = AdminToys.PrimitiveObjectToy;
@@ -30,6 +32,8 @@ public class SerializableInteractable : SerializableObject, IIndicatorDefinition
 		interactable.NetworkShape = ColliderShape;
 		interactable.NetworkInteractionDuration = InteractionDuration;
 		interactable.NetworkIsLocked = IsLocked;
+		RoomType roomType = room?.FindRoomType() ?? RoomType.Surface;
+		InteractableHintMetadata.SetDisplayName(interactable, $"{roomType} Interactable");
 
 		if (instance == null)
 			NetworkServer.Spawn(interactable.gameObject);
@@ -55,7 +59,7 @@ public class SerializableInteractable : SerializableObject, IIndicatorDefinition
 			cube = instance.GetComponent<PrimitiveObjectToy>();
 		}
 
-		cube.NetworkPrimitiveType = PrimitiveType;
+		cube.NetworkPrimitiveType = (AdminToys.PrimitiveToyType)PrimitiveType;
 		cube.transform.localScale = Scale;
 
 		cube.transform.SetPositionAndRotation(position, rotation);

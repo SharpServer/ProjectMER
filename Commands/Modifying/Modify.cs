@@ -216,7 +216,7 @@ public class Modify : ICommand
 			if (mapEditorObject.Base.Index >= 0 && indexedRoom is null)
 				mapEditorObject.Base.Index = targetRoom.GetRoomIndex();
 
-			if (targetRoom.Name == MapGeneration.RoomName.Outside)
+			if (targetRoom.Name == MapGeneration.RoomName.SzExterior)
 			{
 				mapEditorObject.Base.Position = worldPosition;
 				mapEditorObject.Base.Rotation = worldRotation.eulerAngles;

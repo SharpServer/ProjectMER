@@ -2,6 +2,7 @@ using System;
 using CommandSystem;
 using LabApi.Features.Permissions;
 using LabApi.Features.Wrappers;
+using ProjectMER.Features.Extensions;
 using ProjectMER.Features.ToolGun;
 
 namespace ProjectMER.Commands;
@@ -29,6 +30,14 @@ public class ToggleToolGun : ICommand
 			return false;
 		}
 
+		if (arguments.Count > 0)
+		{
+			if (player.CurrentItem.IsToolGun(out ToolGunItem tool))
+				return tool.ChooseType(string.Join(" ", arguments), out response);
+			response = "Equip the Tool Gun first. Use mp tg to toggle it.";
+			return false;
+		}
+
 		if (ToolGunItem.Remove(player))
 		{
 			response = "You no longer have a Tool Gun!";
@@ -37,7 +46,7 @@ public class ToggleToolGun : ICommand
 
 		if (ToolGunItem.TryAdd(player))
 		{
-			response = "You now have the Tool Gun!";
+			response = "Light on: create / aim to select. Light off: delete / aim to link teleports. Quick pick: mp tg Teleport or mp tg [schematic name].";
 			return true;
 		}
 

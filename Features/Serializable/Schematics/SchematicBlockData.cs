@@ -53,7 +53,15 @@ public class SchematicBlockData
 		{
 			primitiveType = (PrimitiveType)Convert.ToInt32(Properties["PrimitiveType"]);
 			if (isLeaf)
+			{
 				NormalizeLeafPrimitive(ref primitiveType, ref localRotation, ref localScale);
+				// A positive local scale still yields a reflected BoxCollider under
+				// an odd number of mirrored ancestors. Reflect only the centered
+				// leaf cube: this permutes its corners even under shear and leaves
+				// parent transforms, sibling positions and Quad normals untouched.
+				if (primitiveType == PrimitiveType.Cube)
+					localScale = StructuralSurface.CompensateReflection(parentTransform.localToWorldMatrix, localScale);
+			}
 		}
 
 		GameObject gameObject = BlockType switch

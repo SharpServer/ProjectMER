@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HarmonyLib;
 using LabApi.Features.Wrappers;
 using PlayerRoles.FirstPersonControl;
 using UnityEngine;
@@ -13,6 +14,9 @@ namespace ProjectMER.Features.Objects;
 /// </summary>
 internal static class TeleportHelper
 {
+	private static readonly AccessTools.FieldRef<FpcMotor, float> PeakFallSpeed =
+		AccessTools.FieldRefAccess<FpcMotor, float>("_maxFallSpeed");
+
 	private const float MinimumPlayerCooldown = 0.35f;
 	private const float ExitMargin = 0.6f;
 	private const float ArrivalSlotWindow = 0.25f;
@@ -140,6 +144,9 @@ internal static class TeleportHelper
 		moveDirection.y = 0f;
 		motor.MoveDirection = moveDirection;
 		motor.Velocity = Vector3.zero;
+		// UpdateGrounded uses the peak from the entire airborne interval, even
+		// when the arrival takes longer than the fall immunity window.
+		PeakFallSpeed(motor) = 0f;
 		motor.ResetFallDamageCooldown();
 	}
 
@@ -311,4 +318,8 @@ internal interface ITeleporter
 	HashSet<uint> IgnoredPlayers { get; }
 
 	ITeleporter? GetTarget();
+
+	bool SharesProximityVoice { get; }
+
+	bool LinksTo(ITeleporter other);
 }

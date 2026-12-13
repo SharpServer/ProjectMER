@@ -16,6 +16,8 @@ public class SerializableTeleport : SerializableObject, IIndicatorDefinition
 
 	public float Cooldown { get; set; } = 5f;
 
+	public bool ShareProximityVoice { get; set; } = true;
+
 	public override GameObject? SpawnOrUpdateObject(Room? room = null, GameObject? instance = null)
 	{
 		GameObject gameObject = instance ?? new GameObject("Teleport");

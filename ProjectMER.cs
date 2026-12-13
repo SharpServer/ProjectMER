@@ -5,7 +5,6 @@ using LabApi.Events.CustomHandlers;
 using LabApi.Features.Wrappers;
 using LabApi.Loader.Features.Paths;
 using LabApi.Loader.Features.Plugins;
-using MEC;
 using ProjectMER.Configs;
 using ProjectMER.Events.Handlers.Internal;
 using ProjectMER.Features;
@@ -17,7 +16,7 @@ namespace ProjectMER;
 public class ProjectMER : Plugin<Config>
 {
 	private Harmony _harmony;
-	private FileSystemWatcher _mapFileSystemWatcher;
+	internal MapReloadService Reloads { get; } = new();
 
 	public static ProjectMER Singleton { get; private set; }
 
@@ -98,19 +97,7 @@ public class ProjectMER : Plugin<Config>
 		CullingManager.Start();
 		TeleporterVoice.Start();
 
-		if (Config!.EnableFileSystemWatcher)
-		{
-			_mapFileSystemWatcher = new FileSystemWatcher(MapsDir)
-			{
-				NotifyFilter = NotifyFilters.LastWrite,
-				Filter = "*.yml",
-				EnableRaisingEvents = true,
-			};
-
-			_mapFileSystemWatcher.Changed += OnMapFileChanged;
-
-			Logger.Debug("FileSystemWatcher enabled!");
-		}
+		Reloads.Start(Config!.EnableFileSystemWatcher);
 	}
 
 	private static void MigrateLegacyDirectory(string legacyDir, string newDir)
@@ -129,27 +116,9 @@ public class ProjectMER : Plugin<Config>
 		}
 	}
 
-	private void OnMapFileChanged(object _, FileSystemEventArgs ev)
-	{
-		string mapName = ev.Name.Split('.')[0];
-		if (!MapUtils.LoadedMaps.ContainsKey(mapName))
-			return;
-
-		Timing.CallDelayed(0.01f, () =>
-		{
-			try
-			{
-				MapUtils.LoadMap(mapName);
-			}
-			catch (Exception e)
-			{
-				Logger.Error(e);
-			}
-		});
-	}
-
 	public override void Disable()
 	{
+		Reloads.Stop();
 		Events.Handlers.Internal.GenericEventsHandler.ClearEditorState();
 		TeleporterVoice.Stop();
 		CullingManager.Stop();
@@ -164,7 +133,6 @@ public class ProjectMER : Plugin<Config>
 		CustomHandlersManager.UnregisterEventsHandler(PickupEventsHandler);
 		CustomHandlersManager.UnregisterEventsHandler(LockerEventsHandler);
 
-		_mapFileSystemWatcher?.Dispose();
 		Singleton = null!;
 	}
 

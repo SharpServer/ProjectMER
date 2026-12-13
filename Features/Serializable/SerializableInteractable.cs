@@ -1,6 +1,5 @@
 using System;
 using AdminToys;
-using Exiled.API.Enums;
 using LabApi.Features.Wrappers;
 using Mirror;
 using ProjectMER.Features.Extensions;
@@ -32,8 +31,6 @@ public class SerializableInteractable : SerializableObject, IIndicatorDefinition
 		interactable.NetworkShape = ColliderShape;
 		interactable.NetworkInteractionDuration = InteractionDuration;
 		interactable.NetworkIsLocked = IsLocked;
-		RoomType roomType = room?.FindRoomType() ?? RoomType.Surface;
-		InteractableHintMetadata.SetDisplayName(interactable, $"{roomType} Interactable");
 
 		if (instance == null)
 			NetworkServer.Spawn(interactable.gameObject);

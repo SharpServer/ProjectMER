@@ -15,14 +15,10 @@ public class GenericEventsHandler : CustomEventsHandler
 	public override void OnServerWaitingForPlayers()
 	{
 		// 前ラウンドの内部状態を破棄してから、新しい世代を開始する。
-		CullingManager.ResetRoundState();
-		// WaitingForPlayers is also reached after forced/admin restarts where RoundEnded may not
-		// have completed. The server tears down scene objects; only stop pending work and forget
-		// references here so already-destroyed Unity objects are never destroyed a second time.
-		ClearEditorState();
-		ProjectMER.Singleton.Reloads.ResetRound();
-		MapUtils.ResetRoundState();
-		PrimitiveOptimizationManager.Stop();
+		// WaitingForPlayers is also reached after forced/admin restarts where RoundRestarted
+		// may not have run cleanly. The server tears down scene objects; only stop pending work
+		// and forget references here so already-destroyed Unity objects are never destroyed twice.
+		ResetRoundState();
 
 		PrefabManager.RegisterPrefabs();
 
@@ -37,17 +33,20 @@ public class GenericEventsHandler : CustomEventsHandler
 
 	public override void OnServerRoundEnded(RoundEndedEventArgs ev)
 	{
-		// Mirror の netId カウンタが次ラウンド用にリセットされる前に、
-		// クライアント専用 Primitive の内部状態を停止する。シーン実体はサーバーの
-		// ラウンド teardown が破棄するため、ProjectMER は参照だけを解放する。
-		CullingManager.ResetRoundState();
-		ClearEditorState();
-		ProjectMER.Singleton.Reloads.ResetRound();
-		MapUtils.ResetRoundState();
-		PrimitiveOptimizationManager.Stop();
+		// RoundEnded はリスタート前の終了画面期間に発火し、この間もシーン実体・プレイヤー・
+		// テレポーターは稼働し続ける。ここで MapUtils / CullingManager / PrimitiveOptimizationManager
+		// を止めるとテレポート先カスタム部屋の描画やマップ参照が途切れるため、
+		// 破棄は実際のシーン teardown 直前である OnServerRoundRestarted（およびフォールバックの
+		// OnServerWaitingForPlayers）で行う。
 	}
 
-	public override void OnServerRoundRestarted() => ProjectMER.Singleton.Reloads.ResetRound();
+	public override void OnServerRoundRestarted()
+	{
+		// RoundRestart.ServerRestartRound() の先頭（シーン teardown および Mirror の netId
+		// カウンタリセット前）で呼ばれる。シーン実体はサーバーのラウンド teardown が破棄する
+		// ため、ProjectMER はバックグラウンド処理・参照・キャッシュだけを解放する。
+		ResetRoundState();
+	}
 
 	public override void OnServerShutdown()
 	{
@@ -55,6 +54,10 @@ public class GenericEventsHandler : CustomEventsHandler
 		ClearEditorState();
 		CullingManager.Stop();
 		PrimitiveOptimizationManager.Stop();
+		TeleportHelper.ResetRoundState();
+		TeleportObject.PruneDestroyedInstances();
+		SchematicTeleportObject.PruneDestroyedInstances();
+		TeleporterVoice.PruneDestroyedEndpoints();
 	}
 
 	public override void OnPlayerLeft(PlayerLeftEventArgs ev)
@@ -62,6 +65,20 @@ public class GenericEventsHandler : CustomEventsHandler
 		Grab.Stop(ev.Player);
 		ToolGunHandler.ClearSelection(ev.Player);
 		EditorHistory.Forget(ev.Player);
+		TeleportHelper.ForgetPlayer(ev.Player?.ReferenceHub);
+	}
+
+	private static void ResetRoundState()
+	{
+		CullingManager.ResetRoundState();
+		ClearEditorState();
+		ProjectMER.Singleton.Reloads.ResetRound();
+		MapUtils.ResetRoundState();
+		PrimitiveOptimizationManager.Stop();
+		TeleportHelper.ResetRoundState();
+		TeleportObject.PruneDestroyedInstances();
+		SchematicTeleportObject.PruneDestroyedInstances();
+		TeleporterVoice.PruneDestroyedEndpoints();
 	}
 
 	internal static void ClearEditorState()

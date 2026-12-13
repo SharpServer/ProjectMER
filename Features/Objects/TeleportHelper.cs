@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using CentralAuth;
 using HarmonyLib;
 using LabApi.Features.Wrappers;
 using PlayerRoles.FirstPersonControl;
@@ -19,16 +21,52 @@ internal static class TeleportHelper
 
 	private const float MinimumPlayerCooldown = 0.35f;
 	private const float ExitMargin = 0.6f;
-	private const float ArrivalSlotWindow = 0.25f;
+	private const double ArrivalSlotWindow = 0.25;
 	private const float ArrivalSlotSpacing = 0.8f;
+	private const double MaxMotionSampleGap = 0.5;
 	private const float DefaultPlayerRadius = 0.5f;
 	private const float PlayerRadiusPadding = 0.05f;
 	private const float MinimumSweepStep = 0.2f;
 	private const int MaxSweepSamples = 8;
 	private static readonly float[] VerticalSampleHeights = [0f, 0.9f, 1.7f];
-	private static readonly Dictionary<uint, float> PlayerNextUseTimes = [];
+
+	// Unity instance IDs avoid Mirror netId reuse; life IDs distinguish role changes and guard
+	// against stale entries if an instance ID is later reused. Round/leave cleanup bounds lifetime.
+	private static readonly Dictionary<int, CooldownEntry> PlayerNextUseTimes = [];
 	private static readonly Dictionary<int, ArrivalReservation> ArrivalReservations = [];
-	private static readonly Dictionary<uint, PlayerMotionSample> PlayerMotionSamples = [];
+	private static readonly Dictionary<int, PlayerMotionSample> PlayerMotionSamples = [];
+	private static readonly HashSet<ITeleporter> ActiveTeleporters = [];
+	private static double _nextErrorLog;
+
+	internal static void Register(ITeleporter teleporter) => ActiveTeleporters.Add(teleporter);
+
+	internal static void Unregister(ITeleporter teleporter) => ActiveTeleporters.Remove(teleporter);
+
+	internal static void ForgetPlayer(ReferenceHub? hub)
+	{
+		if (ReferenceEquals(hub, null))
+			return;
+
+		int hubInstanceId = hub.GetInstanceID();
+		PlayerNextUseTimes.Remove(hubInstanceId);
+		PlayerMotionSamples.Remove(hubInstanceId);
+
+		foreach (ITeleporter teleporter in ActiveTeleporters)
+			teleporter.IgnoredPlayers.Remove(hubInstanceId);
+	}
+
+	internal static void ResetRoundState()
+	{
+		PlayerNextUseTimes.Clear();
+		ArrivalReservations.Clear();
+		PlayerMotionSamples.Clear();
+		_nextErrorLog = 0.0;
+
+		foreach (ITeleporter teleporter in ActiveTeleporters)
+			teleporter.IgnoredPlayers.Clear();
+
+		ActiveTeleporters.RemoveWhere(tp => tp is UnityEngine.Object unityObj && unityObj == null);
+	}
 
 	public static void ConfigureTrigger(BoxCollider boxCollider, Vector3 size)
 	{
@@ -49,76 +87,194 @@ internal static class TeleportHelper
 		if (!IsTriggerEnabled(trigger))
 			return;
 
-		HashSet<uint> ignoredPlayers = source.IgnoredPlayers;
+		Dictionary<int, int> ignoredPlayers = source.IgnoredPlayers;
 
-		foreach (Player player in Player.ReadyList)
+		// Iterate ReferenceHub.AllHubs directly (zero-allocation HashSet struct enumerator) instead of
+		// LabAPI's Player.ReadyList, whose LINQ predicate dereferences ReferenceHub.authManager and
+		// Connection.GetType() without null guards and can throw on a stale/disconnecting hub, aborting
+		// detection for every remaining player in the dictionary.
+		foreach (ReferenceHub hub in ReferenceHub.AllHubs)
 		{
-			// Round transitions can leave a destroyed hub in ReadyList. Touching it (hash, netId) throws
-			// on every FixedUpdate of every teleporter, flooding the log and tanking TPS.
-			ReferenceHub hub = player.ReferenceHub;
-			if (hub == null)
-				continue;
-
-			uint hubId = hub.netId;
-
-			if (player.RoleBase is not IFpcRole fpcRole || !IsInside(trigger!, player, fpcRole))
+			if (!TryGetTeleportableFpc(hub, out int hubInstanceId, out IFpcRole? fpcRole, out int lifeId))
 			{
-				// Keep the arrival hold for the whole cooldown. The server-side motor can briefly
-				// correct a freshly teleported player back into the destination trigger on a later
-				// physics step; releasing the hold immediately on the first outside sample then
-				// allows one delayed bounce as soon as the cooldown expires.
-				if (!IsOnCooldown(player))
-					ignoredPlayers.Remove(hubId);
+				// Non-FPC roles (Spectator/Dead/SCP-079) cannot be motor-corrected back into a trigger;
+				// release any arrival hold immediately so role transitions cannot leave them stuck ignored.
+				if (hub != null)
+					ignoredPlayers.Remove(hub.GetInstanceID());
 
 				continue;
 			}
 
-			// Player is inside. Skip if they just arrived here or are still cooling down.
-			if (ignoredPlayers.Contains(hubId) || IsOnCooldown(player))
-				continue;
-
-			ITeleporter? target = source.GetTarget();
-			if (target == null)
+			try
 			{
-				// Misconfigured/unreachable teleporter (bad id, target in an unloaded room): rate-limit the
-				// FindObjectsByType scan so a player standing on a dead pad doesn't run it every physics tick.
-				PlayerNextUseTimes[hubId] = Time.time + MinimumPlayerCooldown;
-				continue;
+				bool isIgnored = ignoredPlayers.TryGetValue(hubInstanceId, out int ignoredLifeId);
+				if (isIgnored && ignoredLifeId != lifeId)
+				{
+					// Player respawned or changed role since arriving here; drop stale arrival hold.
+					ignoredPlayers.Remove(hubInstanceId);
+					isIgnored = false;
+				}
+
+				if (!IsInside(trigger!, hubInstanceId, lifeId, fpcRole!))
+				{
+					// Keep the arrival hold for the whole cooldown. The server-side motor can briefly
+					// correct a freshly teleported player back into the destination trigger on a later
+					// physics step; releasing the hold immediately on the first outside sample then
+					// allows one delayed bounce as soon as the cooldown expires.
+					if (isIgnored && !IsOnCooldown(hubInstanceId, lifeId))
+						ignoredPlayers.Remove(hubInstanceId);
+
+					continue;
+				}
+
+				// Player is inside. Skip if they just arrived here or are still cooling down.
+				if (isIgnored || IsOnCooldown(hubInstanceId, lifeId))
+					continue;
+
+				ITeleporter? target = source.GetTarget();
+				if (target == null || target.Transform == null)
+				{
+					// Misconfigured/unreachable teleporter (bad id, target in an unloaded room): rate-limit
+					// retries so a player standing on a dead pad doesn't re-run target lookup every physics tick.
+					SetCooldown(hubInstanceId, lifeId, MinimumPlayerCooldown);
+					continue;
+				}
+
+				if (Teleport(hub, hubInstanceId, lifeId, fpcRole!, target.Transform, target.Trigger, source.TeleportCooldown))
+				{
+					// Prevent the destination from immediately bouncing the player back out, and also
+					// re-ignore this pad for the player: if the destination's exit position still
+					// overlaps this trigger (common for closely-placed/paired teleporters), the next
+					// Tick would otherwise see them "freshly entering" here once only the cooldown
+					// gate remains, causing a fast A<->B ping-pong.
+					ignoredPlayers[hubInstanceId] = lifeId;
+					target.IgnoredPlayers[hubInstanceId] = lifeId;
+				}
 			}
-
-			// Prevent the destination from immediately bouncing the player back out, and also
-			// re-ignore this pad for the player: if the destination's exit position still
-			// overlaps this trigger (common for closely-placed/paired teleporters), the next
-			// Tick would otherwise see them "freshly entering" here once only the cooldown
-			// gate remains, causing a fast A<->B ping-pong.
-			ignoredPlayers.Add(hubId);
-			target.IgnoredPlayers.Add(hubId);
-
-			Teleport(player, target.Transform, target.Trigger, source.TeleportCooldown);
+			catch (Exception ex)
+			{
+				double now = Time.unscaledTimeAsDouble;
+				if (now >= _nextErrorLog)
+				{
+					_nextErrorLog = now + 5.0;
+					Logger.Error($"[TeleportHelper] Tick error for hub {hubInstanceId}: {ex}");
+				}
+			}
 		}
+	}
+
+	private static bool TryGetTeleportableFpc(
+		ReferenceHub? hub,
+		out int hubInstanceId,
+		out IFpcRole? fpcRole,
+		out int lifeId)
+	{
+		hubInstanceId = 0;
+		fpcRole = null;
+		lifeId = 0;
+
+		if (hub == null || hub.isLocalPlayer)
+			return false;
+
+		var auth = hub.authManager;
+		if (auth == null)
+			return false;
+
+		ClientInstanceMode mode = auth.InstanceMode;
+		if (mode == ClientInstanceMode.ReadyClient)
+		{
+			if (hub.connectionToClient is not { isReady: true } || hub.nicknameSync == null || !hub.nicknameSync.NickSet)
+				return false;
+		}
+		else if (mode != ClientInstanceMode.Dummy)
+		{
+			return false;
+		}
+
+		var roleManager = hub.roleManager;
+		if (roleManager == null || roleManager.CurrentRole is not IFpcRole fpc)
+			return false;
+
+		if (fpc.FpcModule == null || fpc.FpcModule.Motor == null)
+			return false;
+
+		hubInstanceId = hub.GetInstanceID();
+		fpcRole = fpc;
+		lifeId = roleManager.CurrentRole.UniqueLifeIdentifier;
+		return true;
 	}
 
 	public static bool IsOnCooldown(Player player)
 	{
-		ReferenceHub hub = player.ReferenceHub;
-		if (hub == null || !PlayerNextUseTimes.TryGetValue(hub.netId, out float nextUseTime))
+		ReferenceHub? hub = player?.ReferenceHub;
+		if (hub == null || hub.roleManager == null || hub.roleManager.CurrentRole == null)
 			return false;
 
-		if (nextUseTime > Time.time)
+		return IsOnCooldown(hub.GetInstanceID(), hub.roleManager.CurrentRole.UniqueLifeIdentifier);
+	}
+
+	private static bool IsOnCooldown(int hubInstanceId, int lifeId)
+	{
+		if (!PlayerNextUseTimes.TryGetValue(hubInstanceId, out CooldownEntry entry))
+			return false;
+
+		if (entry.LifeId != lifeId)
+		{
+			PlayerNextUseTimes.Remove(hubInstanceId);
+			return false;
+		}
+
+		if (entry.NextUseTime > Time.timeAsDouble)
 			return true;
 
-		PlayerNextUseTimes.Remove(hub.netId);
+		PlayerNextUseTimes.Remove(hubInstanceId);
 		return false;
+	}
+
+	private static void SetCooldown(int hubInstanceId, int lifeId, float seconds)
+	{
+		PlayerNextUseTimes[hubInstanceId] = new CooldownEntry
+		{
+			NextUseTime = Time.timeAsDouble + seconds,
+			LifeId = lifeId,
+		};
 	}
 
 	public static void Teleport(Player player, Transform targetTransform, BoxCollider? targetCollider, float cooldown)
 	{
+		ReferenceHub? hub = player?.ReferenceHub;
+		if (hub == null || hub.roleManager == null || hub.roleManager.CurrentRole is not IFpcRole fpcRole ||
+		    fpcRole.FpcModule == null || fpcRole.FpcModule.Motor == null)
+			return;
+
+		Teleport(
+			hub,
+			hub.GetInstanceID(),
+			hub.roleManager.CurrentRole.UniqueLifeIdentifier,
+			fpcRole,
+			targetTransform,
+			targetCollider,
+			cooldown);
+	}
+
+	private static bool Teleport(
+		ReferenceHub hub,
+		int hubInstanceId,
+		int lifeId,
+		IFpcRole fpcRole,
+		Transform targetTransform,
+		BoxCollider? targetCollider,
+		float cooldown)
+	{
 		Vector3 exitPosition = GetExitPosition(targetTransform, targetCollider);
-		player.Position = exitPosition;
-		SetMotionSample(player, exitPosition);
-		player.LookRotation = targetTransform.eulerAngles;
-		NeutralizeFallVelocity(player);
-		PlayerNextUseTimes[player.ReferenceHub.netId] = Time.time + Mathf.Max(MinimumPlayerCooldown, cooldown);
+		if (!hub.TryOverridePosition(exitPosition))
+			return false;
+
+		SetMotionSample(hubInstanceId, lifeId, exitPosition);
+		hub.TryOverrideRotation(targetTransform.eulerAngles);
+		NeutralizeFallVelocity(fpcRole);
+		SetCooldown(hubInstanceId, lifeId, Mathf.Max(MinimumPlayerCooldown, cooldown));
+		return true;
 	}
 
 	public static void ClearArrivalReservation(Transform targetTransform)
@@ -134,12 +290,12 @@ internal static class TeleportHelper
 	/// <c>MoveDirection.y</c> and gets punched through the destination floor on the next motor step.
 	/// This is the same thing a manual jump did by overwriting <c>MoveDirection.y</c>.
 	/// </summary>
-	private static void NeutralizeFallVelocity(Player player)
+	private static void NeutralizeFallVelocity(IFpcRole fpcRole)
 	{
-		if (player.RoleBase is not IFpcRole fpcRole)
+		FpcMotor motor = fpcRole.FpcModule.Motor;
+		if (motor == null)
 			return;
 
-		FpcMotor motor = fpcRole.FpcModule.Motor;
 		Vector3 moveDirection = motor.MoveDirection;
 		moveDirection.y = 0f;
 		motor.MoveDirection = moveDirection;
@@ -150,9 +306,9 @@ internal static class TeleportHelper
 		motor.ResetFallDamageCooldown();
 	}
 
-	private static bool IsInside(BoxCollider box, Player player, IFpcRole fpcRole)
+	private static bool IsInside(BoxCollider box, int hubInstanceId, int lifeId, IFpcRole fpcRole)
 	{
-		PlayerMotionSample motionSample = GetMotionSample(player);
+		PlayerMotionSample motionSample = GetMotionSample(hubInstanceId, lifeId, fpcRole.FpcModule.Position);
 		float playerRadius = GetPlayerRadius(fpcRole);
 		Vector3 delta = motionSample.CurrentPosition - motionSample.PreviousPosition;
 		float distance = delta.magnitude;
@@ -192,7 +348,9 @@ internal static class TeleportHelper
 		// the local half-size is a correct oriented-bounding-box test for any transform hierarchy.
 		Vector3 local = box.transform.InverseTransformPoint(worldPoint) - box.center;
 		Vector3 half = box.size * 0.5f;
-		if (Mathf.Abs(local.x) <= half.x && Mathf.Abs(local.y) <= half.y && Mathf.Abs(local.z) <= half.z)
+		if (Mathf.Abs(local.x) <= Mathf.Abs(half.x) &&
+		    Mathf.Abs(local.y) <= Mathf.Abs(half.y) &&
+		    Mathf.Abs(local.z) <= Mathf.Abs(half.z))
 			return true;
 
 		Vector3 closestPoint = box.ClosestPoint(worldPoint);
@@ -208,40 +366,46 @@ internal static class TeleportHelper
 		return DefaultPlayerRadius + PlayerRadiusPadding;
 	}
 
-	private static PlayerMotionSample GetMotionSample(Player player)
+	private static PlayerMotionSample GetMotionSample(int hubInstanceId, int lifeId, Vector3 currentPosition)
 	{
-		uint hub = player.ReferenceHub.netId;
-		float fixedTime = Time.fixedTime;
-		Vector3 currentPosition = player.Position;
+		double fixedTime = Time.fixedTimeAsDouble;
 
-		if (!PlayerMotionSamples.TryGetValue(hub, out PlayerMotionSample motionSample))
+		if (!PlayerMotionSamples.TryGetValue(hubInstanceId, out PlayerMotionSample motionSample) ||
+		    motionSample.LifeId != lifeId ||
+		    fixedTime < motionSample.FixedTime ||
+		    fixedTime - motionSample.FixedTime > MaxMotionSampleGap)
 		{
 			motionSample = new PlayerMotionSample
 			{
 				FixedTime = fixedTime,
+				LifeId = lifeId,
 				PreviousPosition = currentPosition,
 				CurrentPosition = currentPosition,
 			};
 
-			PlayerMotionSamples[hub] = motionSample;
+			PlayerMotionSamples[hubInstanceId] = motionSample;
 			return motionSample;
 		}
 
-		if (Mathf.Approximately(motionSample.FixedTime, fixedTime))
+		// Exact double comparison: within one FixedUpdate step Unity returns the exact same fixedTimeAsDouble.
+		// Using float Time.fixedTime + Mathf.Approximately freezes once uptime exceeds ~5.55 hours (20,000s)
+		// because 1e-6 * 20000 == 0.02 == Time.fixedDeltaTime.
+		if (motionSample.FixedTime == fixedTime)
 			return motionSample;
 
 		motionSample.PreviousPosition = motionSample.CurrentPosition;
 		motionSample.CurrentPosition = currentPosition;
 		motionSample.FixedTime = fixedTime;
-		PlayerMotionSamples[hub] = motionSample;
+		PlayerMotionSamples[hubInstanceId] = motionSample;
 		return motionSample;
 	}
 
-	private static void SetMotionSample(Player player, Vector3 position)
+	private static void SetMotionSample(int hubInstanceId, int lifeId, Vector3 position)
 	{
-		PlayerMotionSamples[player.ReferenceHub.netId] = new PlayerMotionSample
+		PlayerMotionSamples[hubInstanceId] = new PlayerMotionSample
 		{
-			FixedTime = Time.fixedTime,
+			FixedTime = Time.fixedTimeAsDouble,
+			LifeId = lifeId,
 			PreviousPosition = position,
 			CurrentPosition = position,
 		};
@@ -268,7 +432,7 @@ internal static class TeleportHelper
 
 	private static float GetArrivalSideOffset(int targetId)
 	{
-		float now = Time.time;
+		double now = Time.timeAsDouble;
 
 		if (!ArrivalReservations.TryGetValue(targetId, out ArrivalReservation reservation) ||
 		    now - reservation.LastUseTime > ArrivalSlotWindow)
@@ -288,15 +452,22 @@ internal static class TeleportHelper
 		return direction * distanceStep * ArrivalSlotSpacing;
 	}
 
+	private struct CooldownEntry
+	{
+		public double NextUseTime;
+		public int LifeId;
+	}
+
 	private struct ArrivalReservation
 	{
-		public float LastUseTime;
+		public double LastUseTime;
 		public int NextSlot;
 	}
 
 	private struct PlayerMotionSample
 	{
-		public float FixedTime;
+		public double FixedTime;
+		public int LifeId;
 		public Vector3 PreviousPosition;
 		public Vector3 CurrentPosition;
 	}
@@ -315,7 +486,7 @@ internal interface ITeleporter
 
 	float TeleportCooldown { get; }
 
-	HashSet<uint> IgnoredPlayers { get; }
+	Dictionary<int, int> IgnoredPlayers { get; }
 
 	ITeleporter? GetTarget();
 

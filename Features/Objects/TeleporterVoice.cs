@@ -37,8 +37,27 @@ public static class TeleporterVoice
     /// <summary>Resolves enabled proximity voice supplied by a server plugin from its accepted send channel.</summary>
     public static Func<ReferenceHub, VoiceChatChannel, ProximityVoiceProfile?>? CustomProfileProvider { get; set; }
 
+    private static readonly List<int> DestroyedEndpoints = [];
+
     internal static void Register(ITeleporter endpoint) =>
         Endpoints[endpoint.Transform.GetInstanceID()] = endpoint;
+
+    internal static void PruneDestroyedEndpoints()
+    {
+        DestroyedEndpoints.Clear();
+        foreach (var entry in Endpoints)
+        {
+            if (entry.Value is UnityEngine.Object unityObj && unityObj == null)
+                DestroyedEndpoints.Add(entry.Key);
+            else if (entry.Value.Transform == null)
+                DestroyedEndpoints.Add(entry.Key);
+        }
+
+        foreach (int id in DestroyedEndpoints)
+            Endpoints.Remove(id);
+
+        DestroyedEndpoints.Clear();
+    }
 
     internal static void Unregister(ITeleporter endpoint)
     {
@@ -115,6 +134,8 @@ public static class TeleporterVoice
         foreach (var entry in Endpoints)
         {
             var endpoint = entry.Value;
+            if ((endpoint is UnityEngine.Object unityObj && unityObj == null) || endpoint.Transform == null)
+                continue;
             if (endpoint.SharesProximityVoice && TeleportHelper.IsTriggerEnabled(endpoint.Trigger))
                 ActiveEndpoints.Add(new Endpoint(entry.Key, endpoint, endpoint.Transform.position));
         }

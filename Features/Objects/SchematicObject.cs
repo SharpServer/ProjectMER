@@ -308,6 +308,7 @@ public class SchematicObject : MonoBehaviour
 
     // Destroy 冪等化用
     private bool _isCleanedUp;
+    internal bool IsCleanedUp => _isCleanedUp;
 
     public SchematicObject Init(SchematicObjectDataList data, SchematicSpawnOptions? options = null)
     {
@@ -320,11 +321,13 @@ public class SchematicObject : MonoBehaviour
             { data.RootObjectId, transform },
         };
 
+        List<SchematicTeleportData>? teleportDataList = LoadTeleportData();
         var parentBlockIds = new HashSet<int>(data.Blocks.Select(block => block.ParentId));
+        AddTeleportParentIds(parentBlockIds, teleportDataList);
         CreateRecursiveFromID(data.RootObjectId, data.Blocks, transform, parentBlockIds, options);
 
         AddRigidbodies();
-        AddTeleports();
+        AddTeleports(teleportDataList);
 		AddTriggerPoints();
 		AddEventInvokeMarkers();
 		AddObjectPrefabs();
@@ -361,7 +364,9 @@ public class SchematicObject : MonoBehaviour
         // 元の CreateRecursiveFromID は List.Find/FindAll を各ノードで呼ぶ O(n^2) 構造だったため、
         // ここで辞書ベースの走査に置き換え、大規模スキマティックでのアルゴリズム的な遅さも解消する。
         List<SchematicBlockData> creationOrder = BuildCreationOrder(data.RootObjectId, data.Blocks);
+        List<SchematicTeleportData>? teleportDataList = LoadTeleportData();
         var parentBlockIds = new HashSet<int>(data.Blocks.Select(block => block.ParentId));
+        AddTeleportParentIds(parentBlockIds, teleportDataList);
 
         Stopwatch stopwatch = Stopwatch.StartNew();
 
@@ -378,7 +383,7 @@ public class SchematicObject : MonoBehaviour
         }
 
         AddRigidbodies();
-        AddTeleports();
+        AddTeleports(teleportDataList);
         AddTriggerPoints();
         AddEventInvokeMarkers();
         AddObjectPrefabs();
@@ -602,14 +607,30 @@ public class SchematicObject : MonoBehaviour
         return isAnimated;
     }
 
-    private void AddTeleports()
+    private List<SchematicTeleportData>? LoadTeleportData()
     {
         string teleportPath = Path.Combine(DirectoryPath, $"{Name}-Teleports.json");
         if (!File.Exists(teleportPath))
+            return null;
+
+        return JsonSerializer.Deserialize<List<SchematicTeleportData>>(File.ReadAllBytes(teleportPath));
+    }
+
+    private static void AddTeleportParentIds(HashSet<int> parentBlockIds, List<SchematicTeleportData>? teleportDataList)
+    {
+        if (teleportDataList == null)
             return;
 
-        List<SchematicTeleportData> teleportDataList =
-            JsonSerializer.Deserialize<List<SchematicTeleportData>>(File.ReadAllBytes(teleportPath));
+        // Prevent PrimitiveOptimizationManager from flushing and deactivating a parent primitive
+        // before AddTeleports attaches SchematicTeleportObject children during staggered loads.
+        foreach (SchematicTeleportData teleportData in teleportDataList)
+            parentBlockIds.Add(teleportData.ParentId);
+    }
+
+    private void AddTeleports(List<SchematicTeleportData>? teleportDataList)
+    {
+        if (teleportDataList == null || teleportDataList.Count == 0)
+            return;
 
         foreach (SchematicTeleportData teleportData in teleportDataList)
         {
@@ -627,6 +648,7 @@ public class SchematicObject : MonoBehaviour
             TeleportHelper.ConfigureTrigger(boxCollider, teleportData.TriggerScale);
 
             SchematicTeleportObject teleportComponent = teleportGo.AddComponent<SchematicTeleportObject>();
+            teleportComponent.Owner = this;
             teleportComponent.Id = teleportData.Id;
             teleportComponent.Targets = teleportData.Targets;
             teleportComponent.Cooldown = teleportData.Cooldown;

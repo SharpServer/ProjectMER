@@ -6,25 +6,41 @@ namespace ProjectMER.Features.Objects;
 
 public class TeleportObject : MonoBehaviour, ITeleporter
 {
+	private static readonly HashSet<TeleportObject> Instances = [];
+
 	public SerializableTeleport Base = null!;
 	private MapEditorObject _mapEditorObject = null!;
 	private BoxCollider? _trigger;
-	private readonly HashSet<uint> _ignoredPlayers = [];
+	private readonly Dictionary<int, int> _ignoredPlayers = [];
 
 	Transform ITeleporter.Transform => transform;
 	BoxCollider? ITeleporter.Trigger => _trigger;
-	float ITeleporter.TeleportCooldown => Base.Cooldown;
-	HashSet<uint> ITeleporter.IgnoredPlayers => _ignoredPlayers;
+	float ITeleporter.TeleportCooldown => TryInitialize() ? Base.Cooldown : 0f;
+	Dictionary<int, int> ITeleporter.IgnoredPlayers => _ignoredPlayers;
 	ITeleporter? ITeleporter.GetTarget() => GetRandomTarget();
 
 	bool ITeleporter.SharesProximityVoice => TryInitialize() && Base.ShareProximityVoice;
 
 	bool ITeleporter.LinksTo(ITeleporter other) =>
-		other is TeleportObject target && Base.Targets?.Contains(target._mapEditorObject.Id) == true;
+		TryInitialize() && other is TeleportObject target && target != null && target.TryInitialize() &&
+		Base.Targets?.Contains(target._mapEditorObject.Id) == true;
 
-	private void OnEnable() => TeleporterVoice.Register(this);
+	internal static void PruneDestroyedInstances() => Instances.RemoveWhere(tp => tp == null);
 
-	private void OnDisable() => TeleporterVoice.Unregister(this);
+	private void OnEnable()
+	{
+		Instances.Add(this);
+		TeleportHelper.Register(this);
+		TeleporterVoice.Register(this);
+	}
+
+	private void OnDisable()
+	{
+		Instances.Remove(this);
+		_ignoredPlayers.Clear();
+		TeleportHelper.Unregister(this);
+		TeleporterVoice.Unregister(this);
+	}
 
 	private void Start()
 	{
@@ -42,17 +58,17 @@ public class TeleportObject : MonoBehaviour, ITeleporter
 		if (!TryInitialize() || Base.Targets is not { Count: > 0 } targets)
 			return null;
 
-		TeleportObject[] teleportObjects = FindObjectsByType<TeleportObject>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
 		int startIndex = UnityEngine.Random.Range(0, targets.Count);
 
 		for (int i = 0; i < targets.Count; i++)
 		{
 			string targetId = targets[(startIndex + i) % targets.Count];
 
-			foreach (TeleportObject teleportObject in teleportObjects)
+			foreach (TeleportObject teleportObject in Instances)
 			{
-				if (teleportObject == this || !teleportObject.TryInitialize() ||
-					teleportObject._mapEditorObject.Id != targetId || !TeleportHelper.IsTriggerEnabled(teleportObject._trigger))
+				if (teleportObject == null || teleportObject == this || !teleportObject.isActiveAndEnabled ||
+				    !teleportObject.TryInitialize() || teleportObject._mapEditorObject.Id != targetId ||
+				    !TeleportHelper.IsTriggerEnabled(teleportObject._trigger))
 					continue;
 
 				return teleportObject;
@@ -64,19 +80,26 @@ public class TeleportObject : MonoBehaviour, ITeleporter
 
 	private void OnDestroy()
 	{
+		Instances.Remove(this);
+		_ignoredPlayers.Clear();
+		TeleportHelper.Unregister(this);
+		TeleporterVoice.Unregister(this);
 		TeleportHelper.ClearArrivalReservation(transform);
 	}
 
 	private bool TryInitialize()
 	{
-		if (_mapEditorObject != null && Base != null)
-			return true;
+		if (_mapEditorObject == null && !TryGetComponent(out _mapEditorObject))
+			return false;
 
-		if (!TryGetComponent(out _mapEditorObject) || _mapEditorObject.Base is not SerializableTeleport serializableTeleport)
+		if (_mapEditorObject.Base is not SerializableTeleport serializableTeleport)
 			return false;
 
 		Base = serializableTeleport;
-		TryGetComponent(out _trigger);
+
+		if (_trigger == null)
+			TryGetComponent(out _trigger);
+
 		return true;
 	}
 }

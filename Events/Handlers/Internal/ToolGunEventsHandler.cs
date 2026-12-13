@@ -68,7 +68,7 @@ public class ToolGunEventsHandler : CustomEventsHandler
 			return;
 
 		ev.IsAllowed = false;
-		toolGun.SelectedObjectToSpawn--;
+		toolGun.Cycle(ev.Player, -1);
 	}
 
 	public override void OnPlayerDroppingItem(PlayerDroppingItemEventArgs ev)
@@ -77,6 +77,6 @@ public class ToolGunEventsHandler : CustomEventsHandler
 			return;
 
 		ev.IsAllowed = false;
-		toolGun.SelectedObjectToSpawn++;
+		toolGun.Cycle(ev.Player, 1);
 	}
 }

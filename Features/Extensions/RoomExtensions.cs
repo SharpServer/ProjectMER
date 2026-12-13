@@ -60,7 +60,7 @@ public static class RoomExtensions
 			return RoomType.Unknown;
 
 		if (room.Name == RoomName.SzExterior)
-			return RoomType.Surface;
+			return RoomType.SurfaceExterior;
 
 		ExiledRoom? exiledRoom = ExiledRoom.Get(room.Base);
 		return exiledRoom == null ? RoomType.Unknown : exiledRoom.Type;
@@ -75,6 +75,7 @@ public static class RoomExtensions
 
 		return roomId.Equals("Unknown", StringComparison.OrdinalIgnoreCase)
 			|| roomId.Equals("Surface", StringComparison.OrdinalIgnoreCase)
+			|| roomId.Equals("SurfaceExterior", StringComparison.OrdinalIgnoreCase)
 			|| roomId.Equals("Outside", StringComparison.OrdinalIgnoreCase)
 			|| roomId.Equals("SzExterior", StringComparison.OrdinalIgnoreCase);
 	}

@@ -7,9 +7,6 @@ using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Objects;
 using ProjectMER.Features.Serializable;
 using ProjectMER.Features.Serializable.Schematics;
-using UnityEngine;
-using UserSettings.ServerSpecific;
-using YamlDotNet.Serialization;
 
 namespace ProjectMER.Features.ToolGun;
 
@@ -24,6 +21,7 @@ public static class ToolGunUI
 		sb.Append("<font=\"LiberationSans SDF\">");
 
 		IReadOnlyList<MapEditorObject> grabbed = Grab.GetGrabbedObjects(player);
+		bool equipped = player.CurrentItem.IsToolGun(out ToolGunItem toolGun);
 		if (grabbed.Count > 1)
 		{
 			AppendGroup(sb, grabbed, grabbing: true);
@@ -32,7 +30,7 @@ public static class ToolGunUI
 		{
 			AppendGroup(sb, selected, grabbing: false);
 		}
-		else if (selected.Count == 1)
+		else if (selected.Count == 1 && !(equipped && toolGun.LinkMode))
 		{
 			MapEditorObject mapEditorObject = selected[0];
 			sb.Append($"<size=50%>MapName: {MapUtils.GetColoredMapName(mapEditorObject.MapName)}</size>");
@@ -50,14 +48,16 @@ public static class ToolGunUI
 			}
 		}
 
-		if (!player.CurrentItem.IsToolGun(out ToolGunItem toolGun))
+		if (!equipped)
 		{
 			sb.Append("</font>");
 			return StringBuilderPool.Shared.ToStringReturn(sb);
 		}
 
 		sb.Append($"<size=50%>");
-		sb.Append(GetToolGunModeString(player, toolGun));
+		sb.Append(GetToolGunModeString(player, toolGun, selected));
+		if (toolGun.Feedback.Length > 0)
+			sb.Append("\n<color=#66D9FF>").Append(toolGun.Feedback).Append("</color>");
 		sb.Append("</size>");
 
 		sb.AppendLine();
@@ -98,60 +98,63 @@ public static class ToolGunUI
 			SerializableSchematic schematic when !string.IsNullOrWhiteSpace(schematic.SchematicName) => schematic.SchematicName,
 			SerializableItemSpawnpoint pickup when !string.IsNullOrWhiteSpace(pickup.Item) => pickup.Item,
 			SerializableDoor door => $"{door.DoorType} Door",
-			SerializableTeleport => $"Teleport {obj.Id}",
+			SerializableTeleport => "Teleport",
 			_ => obj.Base.GetType().Name.Replace("Serializable", string.Empty),
 		};
-		name = name.Replace('<', '‹').Replace('>', '›').Replace('\n', ' ').Replace('\r', ' ');
+		name = Safe(name);
 		const int nameLimit = 20;
 		return name.Length > nameLimit ? name.Substring(0, nameLimit - 1) + "…" : name;
 	}
 
-	private static string GetToolGunModeString(Player player, ToolGunItem toolGun)
+	private static string GetToolGunModeString(Player player, ToolGunItem toolGun, IReadOnlyList<MapEditorObject> selected)
 	{
 		if (toolGun.CreateMode)
 		{
-			string output;
-			if (toolGun.SelectedObjectToSpawn == ToolGunObjectType.Schematic)
-			{
-				if (ServerSpecificSettingsSync.TryGetSettingOfUser(player.ReferenceHub, 0, out SSDropdownSetting dropdownSetting) && dropdownSetting.TryGetSyncSelectionText(out string schematicName))
-					output = schematicName.ToUpper();
-				else
-					output = "Please select schematic in options";
-			}
-			else
-			{
-				output = toolGun.SelectedObjectToSpawn.ToString().ToUpper();
-			}
-
-			return $"<color=green>CREATE</color>\n<color=yellow>{output}</color>";
+			var type = toolGun.SelectedObjectToSpawn;
+			string label = type == ToolGunObjectType.Schematic
+				? toolGun.SchematicName.Length > 0 ? Safe(toolGun.SchematicName) : "mp tg [schematic name]"
+				: type.ToString();
+			return $"<color=#70E398>CREATE</color>  {label}  [{(int)type + 1}/{ToolGunItem.TypesDictionary.Count}]\nR / Drop · prev / next   |   Aim · select";
 		}
 
-		string name = " ";
-		if (ToolGunHandler.Raycast(player, out RaycastHit hit))
-		{
-			if (hit.transform.TryGetComponentInParent(out MapEditorObject mapEditorObject))
-			{
-				if (mapEditorObject is IndicatorObject indicatorObject)
-					mapEditorObject = IndicatorObject.Dictionary[indicatorObject];
+		bool hit = ToolGunHandler.TryGetMapObject(player, out var obj, toolGun.LinkMode);
+		if (toolGun.LinkMode)
+			return LinkHint(TeleportLinks.Source(selected), hit ? obj : null, toolGun.BothWays);
 
-				if (mapEditorObject.gameObject.TryGetComponent(out SchematicObject schematicObject))
-				{
-					name = schematicObject.Name.ToUpper();
-				}
-				else
-				{
-					name = mapEditorObject.Base.ToString().Split('.').Last().Replace("Serializable", "").ToUpper();
-				}
-			}
-		}
-
+		string target = hit ? $"{GetShortObjectName(obj)}  #{Safe(obj.Id)}" : "—";
 		if (toolGun.DeleteMode)
-			return $"<color=red>DELETE</color>\n<color=yellow>{name}</color>";
+			return $"<color=#FF7777>DELETE</color>  {target}\nAim · links   |   R / Drop · schematic {Safe(toolGun.SchematicName)}";
 
-		if (toolGun.SelectMode)
-			return $"<color=yellow>SELECT</color>\n<color=yellow>{name}</color>";
+		return $"<color=#FFDA70>SELECT</color>  {target}\nDrop · add/remove   |   R · pick type   |   Light off · links";
+	}
 
-		return "\n ";
+	private static string Safe(string text) =>
+		text.Replace('<', '‹').Replace('>', '›').Replace('\n', ' ').Replace('\r', ' ');
+
+	private static string LinkHint(MapEditorObject? source, MapEditorObject? target, bool both)
+	{
+		string mode = both ? "TWO-WAY" : "ONE-WAY";
+		string header = $"<color=#66D9FF>TELEPORT · {mode}</color>   R · direction   |   Drop · clear";
+		if (source == null)
+			return header + "\nSelect source · " + (target != null && target.Base is SerializableTeleport ? Safe(target.Id) : "Aim at a teleport");
+
+		var from = (SerializableTeleport)source.Base;
+		string info = $"{Safe(source.Id)} · {from.Targets.Count} outgoing";
+		if (target == null || target.Base is not SerializableTeleport to)
+			return $"{header}\n{info} · Aim at destination";
+		if (target == source)
+			return $"{header}\n{info} · Clear source";
+
+		bool remove = TeleportLinks.ShouldRemove(from.Targets, target.Id, to.Targets, source.Id, both);
+		string action = remove ? "<color=#FF9977>UNLINK</color>" : "<color=#70E398>LINK</color>";
+		string current = (from.Targets.Contains(target.Id), to.Targets.Contains(source.Id)) switch
+		{
+			(true, true) => "↔",
+			(true, false) => "→",
+			(false, true) => "←",
+			_ => " / ",
+		};
+		return $"{header}\n{Safe(source.Id)}  {current}  {Safe(target.Id)}   |   {action}";
 	}
 
 	private static string GetRoomString(Player player)

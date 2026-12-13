@@ -34,6 +34,26 @@ Once your plugin loads, it will create a directory at `LabAPI/configs/ProjectMER
 - Another code overhaul and documentation by [Nao](https://github.com/NaoUnderscore)
 - Testing the plugin by Cegła, The Jukers server staff and others
 - RoomType enum and room identification logic derived from [EXILED](https://github.com/ExMod-Team/EXILED) (Licensed under CC BY-SA 3.0)
+
+## Tool Gun
+
+RA で `mp tg` を実行して取得・返却します。装備中に `mp tg Teleport` で配置する種類を直接選択できます。
+`mp tg 名前` でスキマティックも指定できます。一覧は取得時に読み込みます。サーバー設定のドロップダウンは使いません。
+
+| ライト | 構え | クリック | リロード | ドロップ |
+|---|---|---|---|---|
+| ON | なし | 配置 | 前の種類 | 次の種類 |
+| ON | あり | 単体選択、空振りで解除 | 対象から種類とスキマティック名を取得 | 複数選択に追加・除外 |
+| OFF | なし | 削除 | 前のスキマティック | 次のスキマティック |
+| OFF | あり | テレポーターの始点選択・接続切替 | 双方向／片方向 | 選択解除 |
+
+通常マップのテレポーターを1つ選択済みなら、それが始点です（配置後の自動選択も含む）。
+始点がなければAをクリックし、次にBを狙ってHUDの現在の向きと次の操作を確認します。
+双方向では両向きが揃っている場合に解除し、それ以外では不足分を追加します。片方向ではA→Bだけを切り替えます。
+別の行き先を続けて操作できます。Aを再クリックすると始点を解除します。
+変更は1操作ずつ `mp undo` / `mp redo` できます。永続化には変更した各マップを保存してください。
+スキマティック内部の転送先や、ロード中・ID重複・同一IDの複数部屋への展開は接続編集の対象外です。
+
 ## Remote Admin map updates
 
 | Command | Permission | Effect |

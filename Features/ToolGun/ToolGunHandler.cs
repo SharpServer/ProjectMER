@@ -125,17 +125,21 @@ public static class ToolGunHandler
 		return true;
 	}
 
-	public static bool TryGetMapObject(Player player, out MapEditorObject mapEditorObject)
+	public static bool TryGetMapObject(Player player, out MapEditorObject mapEditorObject) =>
+		TryGetMapObject(player, out mapEditorObject, false);
+
+	internal static bool TryGetMapObject(Player player, out MapEditorObject mapEditorObject, bool includeTriggers)
 	{
 		mapEditorObject = null!;
-		if (!Raycast(player, out RaycastHit hit))
+		if (!Physics.Raycast(player.Camera.position, player.Camera.forward, out RaycastHit hit, 100f,
+			ToolGunMask.Mask, includeTriggers ? QueryTriggerInteraction.Collide : QueryTriggerInteraction.UseGlobal))
 			return false;
 
 		if (!hit.transform.TryGetComponentInParent(out mapEditorObject))
 			return false;
 
 		if (mapEditorObject is IndicatorObject indicatorObject)
-			mapEditorObject = IndicatorObject.Dictionary[indicatorObject];
+			return IndicatorObject.Dictionary.TryGetValue(indicatorObject, out mapEditorObject) && mapEditorObject != null;
 
 		return true;
 	}
@@ -329,3 +333,4 @@ public static class ToolGunHandler
 
 	private static Config Config => ProjectMER.Singleton.Config!;
 }
+

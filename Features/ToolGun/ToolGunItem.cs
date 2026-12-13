@@ -4,12 +4,10 @@ using InventorySystem.Items.Firearms.Attachments;
 using InventorySystem.Items.Firearms.Modules;
 using LabApi.Features.Wrappers;
 using ProjectMER.Features.Enums;
-using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Objects;
 using ProjectMER.Features.Serializable;
 using ProjectMER.Features.Serializable.Lockers;
 using ProjectMER.Features.Serializable.Schematics;
-using UserSettings.ServerSpecific;
 
 namespace ProjectMER.Features.ToolGun;
 
@@ -85,15 +83,6 @@ public class ToolGunItem
 
 		ItemDictionary.Add(toolgun.ItemSerial, new ToolGunItem(toolgun));
 
-		ServerSpecificSettingsSync.SendOnJoinFilter = (_) => false; // Prevent all users from receiving the tools after joining the server.
-		ServerSpecificSettingsSync.DefinedSettings =
-		[
-			new SSGroupHeader("MapEditorReborn"),
-			new SSDropdownSetting(0, "Schematic Name", MapUtils.GetAvailableSchematicNames(), isServerOnly: true)
-		];
-
-		ServerSpecificSettingsSync.SendToPlayersConditionally(x => x.inventory.UserInventory.Items.Values.Any(x => x.IsToolGun(out ToolGunItem _)));
-
 		return true;
 	}
 
@@ -116,30 +105,130 @@ public class ToolGunItem
 	public bool DeleteMode => !Firearm.IsEmittingLight && !AdsModule.AdsTarget;
 	public bool SelectMode => Firearm.IsEmittingLight && AdsModule.AdsTarget;
 
+	internal bool LinkMode => !Firearm.IsEmittingLight && AdsModule.AdsTarget;
+	internal bool BothWays { get; private set; } = true;
+
+	private string _feedback = "";
+	private float _feedbackUntil;
+	internal string Feedback => UnityEngine.Time.unscaledTime < _feedbackUntil ? _feedback : "";
+
+	private void Notify(string message)
+	{
+		_feedback = message;
+		_feedbackUntil = UnityEngine.Time.unscaledTime + 1.6f;
+	}
+
+	internal void Cycle(Player player, int step)
+	{
+		if (LinkMode)
+		{
+			if (step < 0)
+				BothWays = !BothWays;
+			else
+				ToolGunHandler.ClearSelection(player);
+			Notify(step < 0 ? (BothWays ? "Two-way" : "One-way") : "Selection cleared");
+			return;
+		}
+
+		if (DeleteMode)
+		{
+			if (_schematics.Length == 0)
+			{
+				Notify("No schematics found");
+				return;
+			}
+			int index = Array.IndexOf(_schematics, SchematicName);
+			if (index < 0 && step < 0) index = 0;
+			SchematicName = _schematics[(index + step + _schematics.Length) % _schematics.Length];
+			SelectedObjectToSpawn = ToolGunObjectType.Schematic;
+			return;
+		}
+
+		if (CreateMode)
+		{
+			SelectedObjectToSpawn += step;
+			return;
+		}
+
+		if (!ToolGunHandler.TryGetMapObject(player, out var obj))
+		{
+			Notify("Aim at an object");
+			return;
+		}
+
+		if (step < 0)
+		{
+			foreach (var pair in TypesDictionary)
+			{
+				if (pair.Value != obj.Base.GetType()) continue;
+				SelectedObjectToSpawn = pair.Key;
+				if (obj.Base is SerializableSchematic schematic)
+					SchematicName = schematic.SchematicName;
+				Notify($"Create type: {pair.Key}");
+				return;
+			}
+			Notify("Unsupported type");
+			return;
+		}
+
+		if (ToolGunHandler.GetSelection(player).Any(item => ReferenceEquals(item.Base, obj.Base)))
+			ToolGunHandler.RemoveSelection(player, [obj]);
+		else
+			ToolGunHandler.SetSelection(player, [obj], append: true);
+	}
+
+	// Keep editor choices local. Slafight owns the shared server settings and its join filter.
+	private readonly string[] _schematics = MapUtils.GetAvailableSchematicNames()
+		.Distinct().OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+	internal string SchematicName { get; private set; } = "";
+
+	internal bool ChooseType(string input, out string response)
+	{
+		if (Enum.TryParse(input, true, out ToolGunObjectType type) && TypesDictionary.ContainsKey(type))
+		{
+			SelectedObjectToSpawn = type;
+			response = $"Create type: {type}";
+			return true;
+		}
+
+		string? name = _schematics.FirstOrDefault(value => value.Equals(input, StringComparison.OrdinalIgnoreCase));
+		if (name == null)
+		{
+			response = "Unknown type or schematic. Use mp tg Teleport or mp tg <schematic name>.";
+			return false;
+		}
+		SelectedObjectToSpawn = ToolGunObjectType.Schematic;
+		SchematicName = name;
+		response = $"Create schematic: {name}";
+		return true;
+	}
+
 	public void Shot(Player player)
 	{
 		if (CreateMode)
 		{
-			ServerSpecificSettingsSync.TryGetSettingOfUser(player.ReferenceHub, 0, out SSDropdownSetting dropdownSetting);
-			dropdownSetting.TryGetSyncSelectionText(out string schematicName);
-
-			ToolGunHandler.CreateObject(player, SelectedObjectToSpawn, schematicName);
+			if (SelectedObjectToSpawn == ToolGunObjectType.Schematic && string.IsNullOrWhiteSpace(SchematicName))
+			{
+				Notify("Use mp tg [schematic name]");
+				return;
+			}
+			ToolGunHandler.CreateObject(player, SelectedObjectToSpawn, SchematicName);
 			return;
 		}
 
-		if (ToolGunHandler.TryGetMapObject(player, out MapEditorObject mapEditorObject) && DeleteMode)
-		{
-			ToolGunHandler.DeleteObjects([mapEditorObject], player);
-			return;
-		}
-
-		if (SelectMode)
-			ToolGunHandler.SelectObject(player, mapEditorObject);
+		bool hit = ToolGunHandler.TryGetMapObject(player, out var obj, LinkMode);
+		if (LinkMode)
+			Notify(TeleportLinks.Edit(player, hit ? obj : null, BothWays));
+		else if (SelectMode)
+			ToolGunHandler.SelectObject(player, hit ? obj : null);
+		else if (hit)
+			Notify(ToolGunHandler.DeleteObjects([obj], player) ? "Deleted · mp undo" : "Cannot delete this object");
 	}
 
 	private ToolGunItem(Firearm firearm)
 	{
 		Firearm = firearm;
+		SelectedObjectToSpawn = ToolGunObjectType.Primitive;
 		if (!firearm.TryGetModule(out AdsModule))
 		{
 			throw new Exception("Module not found. This error should never occur.");

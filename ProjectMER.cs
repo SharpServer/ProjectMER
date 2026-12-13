@@ -144,5 +144,5 @@ public class ProjectMER : Plugin<Config>
 
 	public override Version Version => new Version(2025, 11, 2, 1);
 
-	public override Version RequiredApiVersion => new Version(1, 0, 0, 0);
+	public override Version RequiredApiVersion => new Version(2, 0, 0, 0);
 }

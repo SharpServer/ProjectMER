@@ -9,6 +9,7 @@ using MEC;
 using Mirror;
 using ProjectMER.Configs;
 using ProjectMER.Features.Objects;
+using ProjectMER.Features.Enums;
 using ProjectMER.Features.Serializable.Schematics;
 using UnityEngine;
 
@@ -171,7 +172,15 @@ public static class PrimitiveOptimizationManager
         public int ApplyIndex;
     }
 
-    private static readonly Dictionary<SchematicObject, List<PrimitiveObjectToy>> Pending = [];
+    private sealed class PendingBatch
+    {
+        internal readonly List<PrimitiveObjectToy> Visuals = [];
+        internal readonly HashSet<PrimitiveObjectToy> Solids = [];
+        internal IEnumerable<PrimitiveObjectToy> All => Solids.Concat(Visuals);
+    }
+
+    private static readonly Dictionary<SchematicObject, PendingBatch> Pending = [];
+    private static readonly Dictionary<SchematicObject, List<StaticCollisionGroup>> CollisionGroups = [];
     private static readonly Dictionary<SchematicObject, OwnerState> Owners = [];
     private static readonly Queue<FinalizeWork> FinalizationQueue = new();
     private static readonly Queue<OptimizedPrimitive> NativeRestoreQueue = new();
@@ -220,14 +229,26 @@ public static class PrimitiveOptimizationManager
             !owner.AllowPrimitiveOptimization || !isLeaf || !IsStaticCandidate(owner, primitive))
             return false;
 
-        if (CurrentConfig?.PrimitiveOptimizeOnlyNonCollidable == true &&
-            primitive.PrimitiveFlags.HasFlag(PrimitiveFlags.Collidable))
+        if ((primitive.PrimitiveFlags & PrimitiveFlags.Collidable) != 0)
         {
-            return false;
+            // Spawn structural surfaces with their parent. Even an always-visible
+            // cluster waits for construction, worker planning and per-client tokens.
+            if (CurrentConfig?.PrimitiveOptimizeOnlyNonCollidable == true ||
+                IsStructuralSurface(primitive))
+                return false;
         }
 
-        if (!Pending.TryGetValue(owner, out List<PrimitiveObjectToy>? primitives))
-            Pending[owner] = primitives = [];
+        if (!Pending.TryGetValue(owner, out PendingBatch? pending))
+            Pending[owner] = pending = new PendingBatch();
+
+        // Wait for animators, rigidbodies and prefab scripts before combining solids.
+        if ((primitive.PrimitiveFlags & PrimitiveFlags.Collidable) != 0)
+        {
+            pending.Solids.Add(primitive);
+            return true;
+        }
+
+        var primitives = pending.Visuals;
         if (!primitives.Contains(primitive))
             primitives.Add(primitive);
 
@@ -243,10 +264,29 @@ public static class PrimitiveOptimizationManager
         return true;
     }
 
+    private static bool IsStructuralSurface(PrimitiveObjectToy toy)
+    {
+        Vector3 dimensions = toy.NetworkPrimitiveType switch
+        {
+            PrimitiveToyType.Cube => Vector3.one,
+            PrimitiveToyType.Quad => new Vector3(1f, 1f, 0f),
+            PrimitiveToyType.Plane => new Vector3(10f, 0f, 10f),
+            _ => Vector3.zero,
+        };
+        if (dimensions == Vector3.zero)
+            return false;
+
+        Matrix4x4 matrix = toy.transform.localToWorldMatrix;
+        return StructuralSurface.IsBroad(new Vector3(
+            dimensions.x * matrix.MultiplyVector(Vector3.right).magnitude,
+            dimensions.y * matrix.MultiplyVector(Vector3.up).magnitude,
+            dimensions.z * matrix.MultiplyVector(Vector3.forward).magnitude));
+    }
+
     /// <summary>Queues finalization after all schematic runtime components have been attached.</summary>
     public static void FinalizeSchematic(SchematicObject owner)
     {
-        if (!IsMainThread() || owner == null || !Pending.TryGetValue(owner, out List<PrimitiveObjectToy>? pending))
+        if (!IsMainThread() || owner == null || !Pending.TryGetValue(owner, out PendingBatch? pending))
             return;
 
         Pending.Remove(owner);
@@ -254,8 +294,175 @@ public static class PrimitiveOptimizationManager
         // hierarchy cache during finalization so deferred candidates are validated against the
         // completed runtime schematic, not the construction-time snapshot.
         StaticHierarchySafety.Remove(owner);
-        if (pending.Count > 0)
-            EnqueueFinalizationBatch(owner, pending, allowAlwaysVisible: true);
+        if (pending.Solids.Count > 1 && NetworkServer.active && owner.transform.parent == null)
+            CombineStaticBoxes(owner, pending.Solids);
+        var candidates = pending.All.ToList();
+        if (candidates.Count > 0)
+            EnqueueFinalizationBatch(owner, candidates, allowAlwaysVisible: true);
+    }
+
+    private static void CombineDetailPanels(SchematicObject owner, HashSet<PrimitiveObjectToy> solids,
+        List<StaticCollisionGroup> groups)
+    {
+        // A panel needs a direct, axis-aligned backing. Check each potential
+        // parent only once, before sibling merging changes any collision flags.
+        HashSet<int> visited = [];
+        foreach (var toy in solids)
+        {
+            if (toy == null || toy.NetworkPrimitiveType != PrimitiveToyType.Cube ||
+                !toy.transform.localRotation.Equals(Quaternion.identity))
+                continue;
+
+            Transform root = toy.transform.parent;
+            if (root == null || !visited.Add(root.GetInstanceID()) ||
+                !root.TryGetComponent(out SchematicBlock block) || block.BlockType != BlockType.Empty ||
+                block.Schematic != owner || block.HasObjectPrefabKey || block.HasObjectPrefabTag ||
+                !root.TryGetComponent(out NetworkIdentity identity) || identity.netId == 0 || identity.serverOnly ||
+                !IsStaticHierarchy(owner, root))
+                continue;
+
+            Matrix4x4 world = root.localToWorldMatrix;
+            Vector3 x = world.MultiplyVector(Vector3.right);
+            Vector3 y = world.MultiplyVector(Vector3.up);
+            Vector3 z = world.MultiplyVector(Vector3.forward);
+            Vector3 scale = new(x.magnitude, y.magnitude, z.magnitude);
+            if (scale.x < 0.001f || scale.y < 0.001f || scale.z < 0.001f)
+                continue;
+            x /= scale.x;
+            y /= scale.y;
+            z /= scale.z;
+            // A BoxCollider cannot represent shear or a mirrored basis reliably.
+            if (Vector3.Dot(Vector3.Cross(x, y), z) < 0.99999f)
+                continue;
+
+            DetailPanel panel = new(scale);
+            List<PrimitiveObjectToy> members = [];
+            int remaining = 512;
+            if (!CollectPanel(owner, root, Matrix4x4.identity, solids, panel, members, ref remaining, 0) ||
+                !panel.TryGetBounds(new Vector3(x.y, y.y, z.y), out Bounds bounds))
+                continue;
+
+            var group = StaticCollisionGroup.Create(root, members, bounds);
+            if (group == null)
+                continue;
+            groups.Add(group);
+            if (CurrentConfig?.PrimitiveDiagnosticsEnabled == true)
+                Logger.Info($"[Collision] {owner.Name}/{block.BlockName} (id={block.ObjectId}): " +
+                            $"{members.Count} panel colliders -> 1, size={Vector3.Scale(bounds.size, scale):F3} m.");
+        }
+    }
+
+    private static bool CollectPanel(SchematicObject owner, Transform parent, Matrix4x4 parentMatrix,
+        HashSet<PrimitiveObjectToy> solids, DetailPanel panel, List<PrimitiveObjectToy> members,
+        ref int remaining, int depth)
+    {
+        if (depth >= 12 || parent.childCount > remaining)
+            return false;
+
+        for (int i = 0; i < parent.childCount; i++)
+        {
+            Transform t = parent.GetChild(i);
+            if (--remaining < 0 || !t.gameObject.activeInHierarchy ||
+                !t.TryGetComponent(out SchematicBlock block) || block.Schematic != owner ||
+                block.HasObjectPrefabKey || block.HasObjectPrefabTag ||
+                !IsStaticHierarchy(owner, t))
+                return false;
+
+            Matrix4x4 local = parentMatrix * Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale);
+            if (block.BlockType == BlockType.Primitive)
+            {
+                // A nested solid may itself be the network parent of decorative
+                // dots. Keep its identity and transform, changing only collision.
+                if (!t.TryGetComponent(out PrimitiveObjectToy part) ||
+                    part.PrimitiveFlags != (PrimitiveFlags.Visible | PrimitiveFlags.Collidable) ||
+                    (part._collider != null && (part._collider.isTrigger || !part._collider.enabled)) ||
+                    (t.childCount == 0 ? !solids.Contains(part) || !IsStaticCandidate(owner, part)
+                                       : part.netId == 0 || IsExcluded(owner, part.name)))
+                    return false;
+
+                PrimitiveToyType type = part.NetworkPrimitiveType;
+                Vector3 half = type switch
+                {
+                    PrimitiveToyType.Cylinder or PrimitiveToyType.Capsule => new Vector3(0.5f, 1f, 0.5f),
+                    PrimitiveToyType.Quad => new Vector3(0.5f, 0.5f, 0f),
+                    PrimitiveToyType.Cube or PrimitiveToyType.Sphere => Vector3.one * 0.5f,
+                    _ => Vector3.zero,
+                };
+                if (half == Vector3.zero || !panel.Add(local, half,
+                        depth == 0 && type == PrimitiveToyType.Cube && t.localRotation.Equals(Quaternion.identity)))
+                    return false;
+                members.Add(part);
+            }
+            else if (block.BlockType != BlockType.Empty)
+                return false;
+
+            if (t.childCount > 0 && !CollectPanel(owner, t, local, solids, panel, members, ref remaining, depth + 1))
+                return false;
+        }
+        return true;
+    }
+
+    private static void CombineStaticBoxes(SchematicObject owner, HashSet<PrimitiveObjectToy> solids)
+    {
+        Dictionary<int, List<CollisionBox<PrimitiveObjectToy>>> parents = [];
+        Dictionary<(int, Vector3, Quaternion, Vector3), PrimitiveObjectToy> unique = [];
+        List<StaticCollisionGroup> groups = [];
+        CombineDetailPanels(owner, solids, groups);
+        foreach (var toy in solids)
+        {
+            if (toy == null || toy.NetworkPrimitiveType != PrimitiveToyType.Cube ||
+                (toy.PrimitiveFlags & PrimitiveFlags.Collidable) == 0 ||
+                !IsStaticCandidate(owner, toy) || !IsStaticHierarchy(owner, toy.transform))
+                continue;
+
+            Transform t = toy.transform;
+            Vector3 p = t.localPosition, s = t.localScale;
+            if (!(s.x > 0 && s.y > 0 && s.z > 0) ||
+                float.IsInfinity(s.sqrMagnitude) || !(p.sqrMagnitude < float.PositiveInfinity))
+                continue;
+
+            int parent = t.parent.GetInstanceID();
+            var key = (parent, p, t.localRotation, s);
+            if (unique.TryGetValue(key, out var original))
+            {
+                groups.Add(StaticCollisionGroup.Share(original, toy));
+                continue;
+            }
+            unique.Add(key, toy);
+            if (!t.localRotation.Equals(Quaternion.identity))
+                continue;
+            if (!parents.TryGetValue(parent, out var boxes))
+                parents[parent] = boxes = [];
+            boxes.Add(new CollisionBox<PrimitiveObjectToy>(toy, p.x, p.y, p.z, s.x, s.y, s.z));
+        }
+
+        foreach (var siblings in parents.Values)
+        {
+            if (siblings.Count < 2)
+                continue;
+            foreach (var box in CollisionBox<PrimitiveObjectToy>.Merge(siblings))
+            {
+                var group = StaticCollisionGroup.Create(box);
+                if (group == null)
+                    continue;
+                groups.Add(group);
+            }
+        }
+
+        if (groups.Count == 0)
+            return;
+        CollisionGroups[owner] = groups;
+        if (CurrentConfig?.PrimitiveDiagnosticsEnabled == true)
+            Logger.Info($"[Collision] {owner.Name}: removed {groups.Sum(group => group.Members.Count - 1)} redundant colliders.");
+    }
+
+    private static void ReleaseCollisionGroups(SchematicObject owner, bool restore)
+    {
+        if (!CollisionGroups.TryGetValue(owner, out var groups))
+            return;
+        CollisionGroups.Remove(owner);
+        foreach (var group in groups)
+            group.Release(restore);
     }
 
     private static void EnqueueFinalizationBatch(
@@ -335,8 +542,8 @@ public static class PrimitiveOptimizationManager
 
 		if (restoreNative)
 		{
-			foreach (List<PrimitiveObjectToy> primitives in Pending.Values)
-				foreach (PrimitiveObjectToy primitive in primitives)
+			foreach (PendingBatch primitives in Pending.Values)
+				foreach (PrimitiveObjectToy primitive in primitives.All)
 					SpawnNative(primitive);
 
 			foreach (FinalizeWork work in FinalizationQueue)
@@ -356,6 +563,12 @@ public static class PrimitiveOptimizationManager
                 item.Client?.Invalidate();
             }
 
+        // Round teardown owns all spawned objects. Only a live plugin disable
+        // should destroy proxies and reinstate the original network flags.
+        if (restoreNative)
+            foreach (var owner in CollisionGroups.Keys.ToArray())
+                ReleaseCollisionGroups(owner, true);
+        CollisionGroups.Clear();
         Pending.Clear();
         Owners.Clear();
         FinalizationQueue.Clear();
@@ -379,6 +592,7 @@ public static class PrimitiveOptimizationManager
         if (!IsMainThread() || owner == null)
             return;
 
+        ReleaseCollisionGroups(owner, false);
         Pending.Remove(owner);
         StaticHierarchySafety.Remove(owner);
         AssumedStaticOwners.Remove(owner);
@@ -421,6 +635,7 @@ public static class PrimitiveOptimizationManager
         if (owner == null || (_mainThreadId != 0 && !IsMainThread()))
             return false;
 
+        ReleaseCollisionGroups(owner, true);
         ExcludedOwners[owner] = true;
         ExcludedPrimitiveNames.Remove(owner);
         StaticHierarchySafety.Remove(owner);
@@ -428,10 +643,10 @@ public static class PrimitiveOptimizationManager
 
         var restored = new HashSet<PrimitiveObjectToy>();
 
-        if (Pending.TryGetValue(owner, out List<PrimitiveObjectToy>? pending))
+        if (Pending.TryGetValue(owner, out PendingBatch? pending))
         {
             Pending.Remove(owner);
-            foreach (PrimitiveObjectToy primitive in pending)
+            foreach (PrimitiveObjectToy primitive in pending.All)
             {
                 if (primitive != null && restored.Add(primitive))
                     SpawnNative(primitive);
@@ -508,6 +723,11 @@ public static class PrimitiveOptimizationManager
         if (!IsMainThread() || primitive == null)
             return false;
 
+        if (primitive.TryGetComponent(out SchematicBlock block) && block.Schematic != null &&
+            CollisionGroups.TryGetValue(block.Schematic, out var groups) &&
+            groups.Any(group => group.Members.Contains(primitive)))
+            return PromoteSchematic(block.Schematic);
+
         foreach (KeyValuePair<SchematicObject, OwnerState> pair in Owners.ToArray())
         {
             OptimizedPrimitive? item = pair.Value.Items.FirstOrDefault(candidate => candidate.Primitive == primitive);
@@ -523,9 +743,9 @@ public static class PrimitiveOptimizationManager
             return true;
         }
 
-        foreach (KeyValuePair<SchematicObject, List<PrimitiveObjectToy>> pair in Pending.ToArray())
+        foreach (KeyValuePair<SchematicObject, PendingBatch> pair in Pending.ToArray())
         {
-            if (!pair.Value.Remove(primitive))
+            if (!pair.Value.Solids.Remove(primitive) && !pair.Value.Visuals.Remove(primitive))
                 continue;
             if (NetworkServer.active && primitive.netIdentity != null && primitive.netIdentity.netId == 0)
                 NetworkServer.Spawn(primitive.gameObject);
@@ -640,7 +860,10 @@ public static class PrimitiveOptimizationManager
 
     private static void TryOptimize(FinalizeWork work, PrimitiveObjectToy primitive)
     {
+        // Start creates the stock collider. Hibernating before Start would leave a
+        // client-only wall with no server collision. Keep that toy native instead.
         if (primitive == null || !IsStaticCandidate(work.Owner, primitive) ||
+            ((primitive.PrimitiveFlags & PrimitiveFlags.Collidable) != 0 && primitive._collider == null) ||
             !ClientPrimitive.TryCreate(work.Owner, primitive, out ClientPrimitive? client) || client == null)
         {
             if (primitive != null)
@@ -780,15 +1003,15 @@ public static class PrimitiveOptimizationManager
         foreach (ClusterInput input in inputs)
         {
             token.ThrowIfCancellationRequested();
-            if (settings.AlwaysVisibleSize > 0f && input.SizePriority >= settings.AlwaysVisibleSize)
+            if (input.IsCollidable || (settings.AlwaysVisibleSize > 0f && input.SizePriority >= settings.AlwaysVisibleSize))
                 alwaysVisible.Add(input);
             else
                 clustered.Add(input);
         }
 
-        // MEROptimizer keeps large and explicitly excluded-from-distance primitives globally
-        // visible. Split them into bounded batches so one transition cannot create an oversized
-        // reliable-message burst.
+        // Solids must remain present on the client even when a teleport skips the
+        // preload radius or an early construction batch disables the size rule.
+        // Bounded batches keep each reliable-message burst within the budget.
         for (int offset = 0; offset < alwaysVisible.Count; offset += settings.MaxPerCluster)
         {
             token.ThrowIfCancellationRequested();
@@ -1209,7 +1432,7 @@ public static class PrimitiveOptimizationManager
         if (primitive._renderer != null)
             primitive._renderer.enabled = item.WasRendererEnabled;
         if (primitive._collider != null)
-            primitive._collider.enabled = item.WasColliderEnabled;
+            primitive._collider.enabled = item.WasColliderEnabled || (primitive.PrimitiveFlags & PrimitiveFlags.Collidable) != 0;
         primitive.Position = primitive.transform.localPosition;
         primitive.Rotation = primitive.transform.localRotation;
         primitive.Scale = primitive.transform.localScale;

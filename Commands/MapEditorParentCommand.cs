@@ -31,6 +31,8 @@ public class MapEditorParentCommand : ParentCommand
 	{
 		RegisterCommand(new Save());
 		RegisterCommand(new Load());
+		RegisterCommand(new Watch());
+		RegisterCommand(new Reload());
 		RegisterCommand(new Unload());
 		RegisterCommand(new ToggleToolGun());
 		RegisterCommand(new List());

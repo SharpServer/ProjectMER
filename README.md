@@ -34,3 +34,22 @@ Once your plugin loads, it will create a directory at `LabAPI/configs/ProjectMER
 - Another code overhaul and documentation by [Nao](https://github.com/NaoUnderscore)
 - Testing the plugin by Cegła, The Jukers server staff and others
 - RoomType enum and room identification logic derived from [EXILED](https://github.com/ExMod-Team/EXILED) (Licensed under CC BY-SA 3.0)
+## Remote Admin map updates
+
+| Command | Permission | Effect |
+| --- | --- | --- |
+| `mer watch on [minutes]` | `mpr.watch` | Watch Maps/*.yml and Schematics JSON exports for 1–120 minutes. Defaults to 10 minutes. |
+| `mer watch status` | `mpr.watch` | Show the current mode, remaining time and pending work. |
+| `mer watch off` | `mpr.watch` | Stop watching and discard pending automatic updates. |
+| `mer reload all` | `mpr.reload` | Queue a one-time refresh of currently loaded maps, even with watching off. |
+
+Temporary watching ends at the round boundary. Commands leave the startup setting
+`enable_file_system_watcher` unchanged. That setting still enables YML-only watching
+at plugin startup. JSON changes select maps by directly referenced schematic name.
+After the last write, allow one second for notifications to settle.
+
+Reloads skip Untitled and maps with unsaved edits. Each map's YAML and direct
+schematic JSON are checked before replacement. Check the server log for failures.
+Maps rebuild one at a time over multiple frames. Objects can disappear briefly,
+so use a test round. Stopping the watcher lets a rebuild already underway finish.
+Plugin DLL changes still require a server restart.

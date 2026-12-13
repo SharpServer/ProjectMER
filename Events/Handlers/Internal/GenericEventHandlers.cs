@@ -20,6 +20,7 @@ public class GenericEventsHandler : CustomEventsHandler
 		// have completed. The server tears down scene objects; only stop pending work and forget
 		// references here so already-destroyed Unity objects are never destroyed a second time.
 		ClearEditorState();
+		ProjectMER.Singleton.Reloads.ResetRound();
 		MapUtils.ResetRoundState();
 		PrimitiveOptimizationManager.Stop();
 
@@ -41,12 +42,16 @@ public class GenericEventsHandler : CustomEventsHandler
 		// ラウンド teardown が破棄するため、ProjectMER は参照だけを解放する。
 		CullingManager.ResetRoundState();
 		ClearEditorState();
+		ProjectMER.Singleton.Reloads.ResetRound();
 		MapUtils.ResetRoundState();
 		PrimitiveOptimizationManager.Stop();
 	}
 
+	public override void OnServerRoundRestarted() => ProjectMER.Singleton.Reloads.ResetRound();
+
 	public override void OnServerShutdown()
 	{
+		ProjectMER.Singleton.Reloads.Stop();
 		ClearEditorState();
 		CullingManager.Stop();
 		PrimitiveOptimizationManager.Stop();

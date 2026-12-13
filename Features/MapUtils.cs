@@ -94,12 +94,18 @@ public static class MapUtils
 	/// </summary>
 	public static CoroutineHandle LoadMapStaggered(string mapName, float frameBudgetMs = DefaultLoadFrameBudgetMs)
 	{
-		MapSchematic map = GetMapData(mapName);
+		return LoadMapStaggered(mapName, GetMapData(mapName), frameBudgetMs);
+	}
+
+	internal static CoroutineHandle LoadMapStaggered(string mapName, MapSchematic map, float frameBudgetMs)
+	{
 		UnloadMap(mapName);
 		LoadedMaps.Add(mapName, map);
 
 		CoroutineHandle handle = Timing.RunCoroutine(RunStaggeredLoad(mapName, map, frameBudgetMs));
-		StaggeredLoads[mapName] = handle;
+		// MEC can finish a small map before RunCoroutine returns.
+		if (handle.IsRunning)
+			StaggeredLoads[mapName] = handle;
 		return handle;
 	}
 
@@ -108,24 +114,24 @@ public static class MapUtils
 		IEnumerator<float> reload = map.ReloadStaggered(frameBudgetMs, GetPrioritySchematicNames());
 		try
 		{
-		while (true)
-		{
-			// ロード中にアンロード / 別ロードへ差し替えられたら中断する
-			if (!LoadedMaps.TryGetValue(mapName, out MapSchematic current) || current != map)
-				yield break;
+			while (true)
+			{
+				// ロード中にアンロード / 別ロードへ差し替えられたら中断する
+				if (!LoadedMaps.TryGetValue(mapName, out MapSchematic current) || current != map)
+					yield break;
 
-			if (!reload.MoveNext())
-				break;
+				if (!reload.MoveNext())
+					break;
 
-			yield return reload.Current;
+				yield return reload.Current;
 			}
 		}
 		finally
 		{
+			if (LoadedMaps.TryGetValue(mapName, out var current) && current == map)
+				StaggeredLoads.Remove(mapName);
 			reload.Dispose();
 		}
-
-		StaggeredLoads.Remove(mapName);
 		Logger.Debug($"Staggered load of map {mapName} completed ({map.SpawnedObjects.Count} objects).");
 	}
 

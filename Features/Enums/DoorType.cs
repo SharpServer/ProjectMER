@@ -13,4 +13,10 @@ public enum DoorType
 	Gate = 4,
 	HczOneSided = 5,
 	HczTwoSided = 6,
+	SzExteriorDouble = 7,
+	SzExteriorSingle = 8,
+	SzInteriorSingle = 9,
+	GarageWhite = 10,
+	GarageWhiteTall = 11,
+	GarageYellow = 12,
 }

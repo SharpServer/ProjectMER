@@ -6,6 +6,7 @@ using NorthwoodLib.Pools;
 using ProjectMER.Configs;
 using ProjectMER.Features;
 using ProjectMER.Features.Enums;
+using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Interfaces;
 using ProjectMER.Features.Serializable;
 using ProjectMER.Features.ToolGun;
@@ -34,7 +35,7 @@ public class Create : ICommand
 			return false;
 		}
 
-		Player? player = Player.Get(sender)!;
+		sender.TryResolvePlayer(out Player? player);
 
 		if (arguments.Count == 0)
 		{
@@ -68,6 +69,18 @@ public class Create : ICommand
 
 		if (arguments.Count == 1)
 		{
+			if (player is null)
+			{
+				response = "This command requires an in-game player when no coordinates are provided. Usage: mp create <object> <posX> <posY> <posZ>";
+				return false;
+			}
+
+			if (!ToolGunHandler.TryGetCamera(player, out _))
+			{
+				response = "No active player camera found (spawn into a playable role or pass explicit coordinates: mp create <object> <posX> <posY> <posZ>).";
+				return false;
+			}
+
 			if (!ToolGunHandler.Raycast(player, out RaycastHit hit))
 			{
 				response = "Couldn't find a valid surface on which the object could be spawned!";

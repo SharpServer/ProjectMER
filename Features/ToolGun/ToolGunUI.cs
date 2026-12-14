@@ -159,7 +159,10 @@ public static class ToolGunUI
 
 	private static string GetRoomString(Player player)
 	{
-		Room room = RoomExtensions.GetRoomAtPosition(player.Camera.transform.position);
+		UnityEngine.Vector3 pos = ToolGunHandler.TryGetCamera(player, out UnityEngine.Transform? cam) && cam != null
+			? cam.position
+			: player.Position;
+		Room room = RoomExtensions.GetRoomAtPosition(pos);
 		var roomType = room.FindRoomType();
 		List<Room> list = ListPool<Room>.Shared.Rent(Room.List.Where(x => x.Base != null && x.FindRoomType() == roomType));
 

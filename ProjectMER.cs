@@ -8,6 +8,7 @@ using LabApi.Loader.Features.Plugins;
 using ProjectMER.Configs;
 using ProjectMER.Events.Handlers.Internal;
 using ProjectMER.Features;
+using ProjectMER.Features.DisplayKit;
 using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Objects;
 
@@ -40,6 +41,11 @@ public class ProjectMER : Plugin<Config>
 	/// </summary>
 	public static string SchematicsDir { get; private set; }
 
+	/// <summary>
+	/// Gets the folder path in which DisplayKit UI layouts (.dkui.json) are stored.
+	/// </summary>
+	public static string DisplayKitsDir { get; private set; }
+
 	public GenericEventsHandler GenericEventsHandler { get; } = new();
 
 	public ToolGunEventsHandler ToolGunEventsHandler { get; } = new();
@@ -60,6 +66,7 @@ public class ProjectMER : Plugin<Config>
 		PortDir = Path.Combine(PluginDir, Server.Port.ToString());
 		MapsDir = Path.Combine(PortDir, "Maps");
 		SchematicsDir = Path.Combine(PortDir, "Schematics");
+		DisplayKitsDir = Path.Combine(PortDir, "DisplayKits");
 
 		if (!Directory.Exists(PluginDir))
 		{
@@ -88,6 +95,11 @@ public class ProjectMER : Plugin<Config>
 			Directory.CreateDirectory(SchematicsDir);
 		}
 
+		if (!Directory.Exists(DisplayKitsDir))
+		{
+			Directory.CreateDirectory(DisplayKitsDir);
+		}
+
 		CustomHandlersManager.RegisterEventsHandler(GenericEventsHandler);
 		CustomHandlersManager.RegisterEventsHandler(ToolGunEventsHandler);
 		CustomHandlersManager.RegisterEventsHandler(AcionOnEventHandlers);
@@ -96,6 +108,7 @@ public class ProjectMER : Plugin<Config>
 		PrimitiveOptimizationManager.Start();
 		CullingManager.Start();
 		TeleporterVoice.Start();
+		DisplayKitLayoutManager.Start();
 
 		Reloads.Start(Config!.EnableFileSystemWatcher);
 	}
@@ -119,6 +132,7 @@ public class ProjectMER : Plugin<Config>
 	public override void Disable()
 	{
 		Reloads.Stop();
+		DisplayKitLayoutManager.Stop();
 		Events.Handlers.Internal.GenericEventsHandler.ClearEditorState();
 		TeleporterVoice.Stop();
 		CullingManager.Stop();

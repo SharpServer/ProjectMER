@@ -84,9 +84,31 @@ public class Grab : ICommand
 
     private static IEnumerator<float> Move(Player player, GrabSession grab)
     {
-        float distance = Vector3.Distance(player.Camera.position, grab.Origins[0]);
-        Vector3 GetPointer() => player.Camera.position + player.Camera.forward * distance;
-        Vector3 start = GetPointer();
+        if (!ToolGunHandler.TryGetCamera(player, out Transform? initialCam) || initialCam == null)
+        {
+            Stop(player, commit: false);
+            yield break;
+        }
+
+        float distance = Vector3.Distance(initialCam.position, grab.Origins[0]);
+        bool TryGetPointer(out Vector3 pointer)
+        {
+            if (ToolGunHandler.TryGetCamera(player, out Transform? cam) && cam != null)
+            {
+                pointer = cam.position + cam.forward * distance;
+                return true;
+            }
+
+            pointer = default;
+            return false;
+        }
+
+        if (!TryGetPointer(out Vector3 start))
+        {
+            Stop(player, commit: false);
+            yield break;
+        }
+
         Vector3 previous = start;
 
         try
@@ -98,7 +120,9 @@ public class Grab : ICommand
                 if (!selected.SequenceEqual(grab.Objects) || grab.Objects.Any(obj => !SelectionPosition.IsLive(obj)))
                     break;
 
-                Vector3 pointer = GetPointer();
+                if (!TryGetPointer(out Vector3 pointer))
+                    break;
+
                 if ((previous - pointer).sqrMagnitude < 0.0001f)
                     continue;
 

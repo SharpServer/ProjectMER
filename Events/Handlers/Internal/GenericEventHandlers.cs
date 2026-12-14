@@ -4,6 +4,7 @@ using LabApi.Events.CustomHandlers;
 using MEC;
 using ProjectMER.Commands.Modifying.Position.SubCommands;
 using ProjectMER.Features;
+using ProjectMER.Features.DisplayKit;
 using ProjectMER.Features.Objects;
 using ProjectMER.Features.Serializable;
 using ProjectMER.Features.ToolGun;
@@ -58,6 +59,7 @@ public class GenericEventsHandler : CustomEventsHandler
 		TeleportObject.PruneDestroyedInstances();
 		SchematicTeleportObject.PruneDestroyedInstances();
 		TeleporterVoice.PruneDestroyedEndpoints();
+		DisplayKitLayoutManager.Stop();
 	}
 
 	public override void OnPlayerLeft(PlayerLeftEventArgs ev)
@@ -66,10 +68,12 @@ public class GenericEventsHandler : CustomEventsHandler
 		ToolGunHandler.ClearSelection(ev.Player);
 		EditorHistory.Forget(ev.Player);
 		TeleportHelper.ForgetPlayer(ev.Player?.ReferenceHub);
+		DisplayKitLayoutManager.ForgetPlayer(ev.Player?.ReferenceHub);
 	}
 
 	private static void ResetRoundState()
 	{
+		DisplayKitLayoutManager.ResetRoundState();
 		CullingManager.ResetRoundState();
 		ClearEditorState();
 		ProjectMER.Singleton.Reloads.ResetRound();

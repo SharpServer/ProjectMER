@@ -20,6 +20,12 @@ public static class PrefabManager
 	public static DoorVariant DoorEz { get; private set; }
 	public static DoorVariant DoorHeavyBulk { get; private set; }
 	public static DoorVariant DoorGate { get; private set; }
+	public static DoorVariant DoorSzExteriorDouble { get; private set; }
+	public static DoorVariant DoorSzExteriorSingle { get; private set; }
+	public static DoorVariant DoorSzInteriorSingle { get; private set; }
+	public static DoorVariant DoorGarageWhite { get; private set; }
+	public static DoorVariant DoorGarageWhiteTall { get; private set; }
+	public static DoorVariant DoorGarageYellow { get; private set; }
 
 	public static WorkstationController Workstation { get; private set; }
 
@@ -92,7 +98,26 @@ public static class PrefabManager
 						DoorHeavyBulk = doorVariant;
 						continue;
 					case "Spawnable Unsecured Pryable GateDoor":
+					case "Unsecured Pryable GateDoor":
 						DoorGate = doorVariant;
+						continue;
+					case "SZ Exterior Double Door":
+						DoorSzExteriorDouble = doorVariant;
+						continue;
+					case "SZ Exterior Single door":
+						DoorSzExteriorSingle = doorVariant;
+						continue;
+					case "SZ Interior Single door":
+						DoorSzInteriorSingle = doorVariant;
+						continue;
+					case "GarageDoor_White Variant":
+						DoorGarageWhite = doorVariant;
+						continue;
+					case "GarageDoor_White_Tall":
+						DoorGarageWhiteTall = doorVariant;
+						continue;
+					case "GarageDoor_Yellow":
+						DoorGarageYellow = doorVariant;
 						continue;
 				}
 			}

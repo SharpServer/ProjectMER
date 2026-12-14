@@ -3,6 +3,7 @@ using System.Text;
 using CommandSystem;
 using LabApi.Features.Permissions;
 using NorthwoodLib.Pools;
+using ProjectMER.Commands.DisplayKit;
 using ProjectMER.Commands.Map;
 using ProjectMER.Commands.Modifying;
 using ProjectMER.Commands.Modifying.Position;
@@ -49,6 +50,7 @@ public class MapEditorParentCommand : ParentCommand
 		RegisterCommand(new Select());
 		RegisterCommand(new ReplayEdit(redo: false));
 		RegisterCommand(new ReplayEdit(redo: true));
+		RegisterCommand(new DisplayKitCommand());
 	}
 
 	protected override bool ExecuteParent(ArraySegment<string> arguments, ICommandSender sender, out string response)

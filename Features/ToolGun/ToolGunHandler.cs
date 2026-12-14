@@ -1,5 +1,6 @@
 using LabApi.Features.Wrappers;
 using MapGeneration;
+using PlayerRoles.FirstPersonControl;
 using ProjectMER.Commands.Modifying.Position.SubCommands;
 using ProjectMER.Configs;
 using ProjectMER.Features.Enums;
@@ -131,7 +132,10 @@ public static class ToolGunHandler
 	internal static bool TryGetMapObject(Player player, out MapEditorObject mapEditorObject, bool includeTriggers)
 	{
 		mapEditorObject = null!;
-		if (!Physics.Raycast(player.Camera.position, player.Camera.forward, out RaycastHit hit, 100f,
+		if (!TryGetCamera(player, out Transform? cam) || cam == null)
+			return false;
+
+		if (!Physics.Raycast(cam.position, cam.forward, out RaycastHit hit, 100f,
 			ToolGunMask.Mask, includeTriggers ? QueryTriggerInteraction.Collide : QueryTriggerInteraction.UseGlobal))
 			return false;
 
@@ -325,7 +329,34 @@ public static class ToolGunHandler
 		return false;
 	}
 
-	public static bool Raycast(Player player, out RaycastHit hit) => Raycast(player.Camera.position, player.Camera.forward, out hit);
+	public static bool TryGetCamera(Player? player, out Transform? camera)
+	{
+		camera = null;
+		if (player == null || player.IsDestroyed || player.ReferenceHub == null)
+			return false;
+
+		Transform? cam = player.Camera;
+		if (cam == null)
+			cam = player.ReferenceHub.PlayerCameraReference;
+
+		if (cam == null && player.ReferenceHub.roleManager?.CurrentRole is FpcStandardRoleBase fpc)
+			cam = fpc._cameraTransform;
+
+		if (cam == null)
+			return false;
+
+		camera = cam;
+		return true;
+	}
+
+	public static bool Raycast(Player? player, out RaycastHit hit)
+	{
+		hit = default;
+		if (!TryGetCamera(player, out Transform? cam) || cam == null)
+			return false;
+
+		return Raycast(cam.position, cam.forward, out hit);
+	}
 
 	public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hit) => Physics.Raycast(origin, direction, out hit, 100f, ToolGunMask.Mask);
 

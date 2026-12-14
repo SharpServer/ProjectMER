@@ -52,7 +52,14 @@ public class SerializableDoor : SerializableObject
 
 	internal GameObject SpawnAt(Vector3 position, Quaternion rotation, string? name = null)
 	{
-		DoorVariant doorVariant = GameObject.Instantiate(DoorPrefab, position, rotation);
+		DoorVariant prefab = DoorPrefab;
+		if (prefab == null)
+		{
+			Logger.Error($"[ProjectMER] Door prefab for DoorType '{DoorType}' is not registered in PrefabManager.");
+			return null!;
+		}
+
+		DoorVariant doorVariant = GameObject.Instantiate(prefab, position, rotation);
 		if (doorVariant.TryGetComponent(out DoorRandomInitialStateExtension randomInitialState))
 			GameObject.Destroy(randomInitialState);
 		if (name != null)
@@ -102,7 +109,13 @@ public class SerializableDoor : SerializableObject
 				DoorType.Ez => PrefabManager.DoorEz,
 				DoorType.Bulkdoor => PrefabManager.DoorHeavyBulk,
 				DoorType.Gate => PrefabManager.DoorGate,
-				_ => throw new InvalidOperationException(),
+				DoorType.SzExteriorDouble => PrefabManager.DoorSzExteriorDouble,
+				DoorType.SzExteriorSingle => PrefabManager.DoorSzExteriorSingle,
+				DoorType.SzInteriorSingle => PrefabManager.DoorSzInteriorSingle,
+				DoorType.GarageWhite => PrefabManager.DoorGarageWhite,
+				DoorType.GarageWhiteTall => PrefabManager.DoorGarageWhiteTall,
+				DoorType.GarageYellow => PrefabManager.DoorGarageYellow,
+				_ => throw new InvalidOperationException($"Unsupported DoorType: {DoorType}"),
 			};
 
 			return prefab;

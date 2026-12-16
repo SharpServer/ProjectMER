@@ -16,6 +16,7 @@ public class SchematicDoorObject : MonoBehaviour
     private CoroutineHandle _syncCoroutine;
     private Vector3 _lastPosition;
     private Quaternion _lastRotation;
+    private Vector3 _lastScale;
 
     internal void Init(SchematicDoorData data, SchematicObject schematic)
     {
@@ -24,7 +25,8 @@ public class SchematicDoorObject : MonoBehaviour
         {
             Position = Vector3.zero,
             Rotation = Vector3.zero,
-            Scale = Vector3.one,
+            // The door is not parented to the marker, so it takes the marker's world scale.
+            Scale = transform.lossyScale,
             DoorType = data.DoorType,
             IsOpen = data.IsOpen,
             IsLocked = data.IsLocked,
@@ -37,6 +39,7 @@ public class SchematicDoorObject : MonoBehaviour
         DoorGameObject = door.SpawnAt(transform.position, transform.rotation, data.Name);
         _lastPosition = transform.position;
         _lastRotation = transform.rotation;
+        _lastScale = transform.lossyScale;
         _syncCoroutine = Timing.RunCoroutine(SyncCoroutine());
     }
 
@@ -56,15 +59,18 @@ public class SchematicDoorObject : MonoBehaviour
 
         Vector3 position = transform.position;
         Quaternion rotation = transform.rotation;
+        Vector3 scale = transform.lossyScale;
 
         if ((position - _lastPosition).sqrMagnitude < 0.0001f &&
-            Quaternion.Angle(rotation, _lastRotation) < 0.1f)
+            Quaternion.Angle(rotation, _lastRotation) < 0.1f &&
+            (scale - _lastScale).sqrMagnitude < 0.000001f)
         {
             return;
         }
 
         _lastPosition = position;
         _lastRotation = rotation;
+        _lastScale = scale;
 
         RespawnDoorAtMarker();
     }
@@ -76,6 +82,7 @@ public class SchematicDoorObject : MonoBehaviour
 
         NetworkServer.UnSpawn(DoorGameObject);
         DoorGameObject.transform.SetPositionAndRotation(transform.position, transform.rotation);
+        DoorGameObject.transform.localScale = transform.lossyScale;
         if (DoorGameObject.TryGetComponent(out NetworkIdentity doorIdentity))
             StructureTransformSync.Attach(doorIdentity);
         NetworkServer.Spawn(DoorGameObject);

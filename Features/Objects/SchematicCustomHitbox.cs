@@ -52,12 +52,13 @@ public sealed class SchematicCustomHitbox : MonoBehaviour
         }
     }
 
-    internal static void Attach(SchematicBlock block)
+    internal static void Attach(SchematicBlockEntry entry)
     {
-        string group = block.Data.Properties.GetString("CustomHitboxGroup").Trim();
+        string group = entry.Data.Properties.GetString("CustomHitboxGroup").Trim();
         if (group.Length == 0)
             return;
 
+        SchematicBlock block = entry.Component;
         SchematicCustomHitbox hitbox = block.Schematic.GetComponents<SchematicCustomHitbox>()
             .FirstOrDefault(candidate => string.Equals(candidate.Group, group, StringComparison.OrdinalIgnoreCase));
         if (hitbox == null)
@@ -170,7 +171,8 @@ public sealed class SchematicCustomHitbox : MonoBehaviour
         int glassLayer = LayerMask.NameToLayer("Glass");
         foreach (Collider collider in block.GetComponentsInChildren<Collider>(true))
         {
-            if (collider == null || collider.GetComponentInParent<SchematicBlock>() != block ||
+            if (collider == null || !collider.gameObject.activeInHierarchy ||
+                block.Schematic.GetOwningBlockObject(collider.transform) != block.gameObject ||
                 collider.TryGetComponent<IDestructible>(out _))
                 continue;
 

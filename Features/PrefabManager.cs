@@ -13,6 +13,29 @@ public static class PrefabManager
 {
 	public static PrimitiveObjectToy PrimitiveObject { get; private set; }
 
+	private static PrimitiveObjectToy? _dormantPrimitive;
+
+	/// <summary>
+	/// 非アクティブな PrimitiveObject の複製元。複製しても Awake / Start が走らないため、
+	/// 部屋判定レイキャストやコライダー生成を払わずに済む。
+	/// </summary>
+	internal static PrimitiveObjectToy DormantPrimitive
+	{
+		get
+		{
+			if (_dormantPrimitive != null)
+				return _dormantPrimitive;
+
+			// NetworkIdentity.Awake が走った個体は複製元に使えない（複製側の Awake が二重スポーンと判定する）ので、
+			// 非アクティブな親の下で複製し、Awake 前に自身も非アクティブにする。
+			GameObject holder = new("ProjectMER Dormant Primitive");
+			holder.SetActive(false);
+			_dormantPrimitive = UnityEngine.Object.Instantiate(PrimitiveObject, holder.transform);
+			_dormantPrimitive.gameObject.SetActive(false);
+			return _dormantPrimitive;
+		}
+	}
+
 	public static LightSourceToy LightSource { get; private set; }
 
 	public static DoorVariant DoorLcz { get; private set; }

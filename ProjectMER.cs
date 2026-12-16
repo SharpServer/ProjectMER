@@ -105,6 +105,7 @@ public class ProjectMER : Plugin<Config>
 		CustomHandlersManager.RegisterEventsHandler(AcionOnEventHandlers);
 		CustomHandlersManager.RegisterEventsHandler(PickupEventsHandler);
 		CustomHandlersManager.RegisterEventsHandler(LockerEventsHandler);
+		PrimitiveTransformSync.StartSync();
 		PrimitiveOptimizationManager.Start();
 		CullingManager.Start();
 		TeleporterVoice.Start();
@@ -139,6 +140,7 @@ public class ProjectMER : Plugin<Config>
 		// Plugin hot-unload is rare, but surviving schematics must remain valid after our
 		// client-only IDs disappear. Restore native objects even if this is a one-time burst.
 		PrimitiveOptimizationManager.Stop(restoreNative: true);
+		PrimitiveTransformSync.StopSync();
 		_harmony.UnpatchAll();
 
 		CustomHandlersManager.UnregisterEventsHandler(GenericEventsHandler);

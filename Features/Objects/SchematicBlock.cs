@@ -5,11 +5,19 @@ using UnityEngine;
 namespace ProjectMER.Features.Objects;
 
 /// <summary>
-/// スキマティック内の各ブロック GO に付与され、元の SchematicBlockData を保持するコンポーネント。
+/// スキマティック内のブロックと、元の SchematicBlockData を結び付けるコンポーネント。
 /// 名前・BlockType・ObjectId などでの実行時検索を可能にする。
+/// <para>
+/// <see cref="SchematicObject.Blocks"/> や <see cref="SchematicObject.FindBlock"/> などで取得された
+/// ブロックにだけ付く。GetComponent 系で直接探すと未取得のブロックは見つからないため、
+/// 検索には必ず <see cref="SchematicObject"/> の API を使うこと。
+/// </para>
 /// </summary>
 public class SchematicBlock : MonoBehaviour
 {
+    internal const string ObjectPrefabKeyProperty = "ObjectPrefabKey";
+    internal const string ObjectPrefabTagProperty = "ObjectPrefabTag";
+
     /// <summary>このブロックが属するスキマティック。</summary>
     public SchematicObject Schematic { get; internal set; } = null!;
 
@@ -36,7 +44,7 @@ public class SchematicBlock : MonoBehaviour
     /// 空でなければこのブロックは ObjectPrefab の管理対象。
     /// </summary>
     public string ObjectPrefabKey =>
-        Data.Properties != null && Data.Properties.TryGetValue("ObjectPrefabKey", out object key)
+        Data.Properties != null && Data.Properties.TryGetValue(ObjectPrefabKeyProperty, out object key)
             ? key?.ToString() ?? string.Empty
             : string.Empty;
 
@@ -48,7 +56,7 @@ public class SchematicBlock : MonoBehaviour
     /// ObjectPrefab 側の挙動分岐（例: エレベーターボタンの Next / Back 判定）に使う。
     /// </summary>
     public string ObjectPrefabTag =>
-        Data.Properties != null && Data.Properties.TryGetValue("ObjectPrefabTag", out object tag)
+        Data.Properties != null && Data.Properties.TryGetValue(ObjectPrefabTagProperty, out object tag)
             ? tag?.ToString() ?? string.Empty
             : string.Empty;
 
@@ -59,6 +67,5 @@ public class SchematicBlock : MonoBehaviour
     {
         Schematic = schematic;
         Data = data;
-        SchematicCustomHitbox.Attach(this);
     }
 }

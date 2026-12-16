@@ -56,15 +56,22 @@ public static class CullingManager
         public bool PersistLowestLod;
         public float HardCullDistance;
         public readonly Dictionary<int, List<CullEntry>> Lods = [];
+        public bool EntriesUnsorted = true;
+        private Vector3 _ownedAnchorPosition;
 
-        public Vector3 AnchorPosition
+        /// <summary>
+        /// アンカーのワールド座標。スキマティック所属のグループは <see cref="RefreshMovedGroups"/> が
+        /// 移動を検知したときだけ更新する値を使い、距離判定のたびに Transform へ問い合わせない。
+        /// </summary>
+        public Vector3 AnchorPosition => Owner is null ? ReadAnchorPosition() : _ownedAnchorPosition;
+
+        public void RefreshAnchorPosition() => _ownedAnchorPosition = ReadAnchorPosition();
+
+        private Vector3 ReadAnchorPosition()
         {
-            get
-            {
-                if (Anchor == null)
-                    return Vector3.zero;
-                return UsesLocalAnchor ? Anchor.TransformPoint(LocalAnchor) : Anchor.position;
-            }
+            if (Anchor == null)
+                return Vector3.zero;
+            return UsesLocalAnchor ? Anchor.TransformPoint(LocalAnchor) : Anchor.position;
         }
 
         public int LowestLod
@@ -84,6 +91,18 @@ public static class CullingManager
                 return Array.Empty<CullEntry>();
 
             entries.RemoveAll(entry => !entry.IsAlive);
+            if (!EntriesUnsorted)
+                return entries;
+
+            // 除去は順序を崩さないので、並べ替えは登録内容が変わったときだけでよい。
+            EntriesUnsorted = false;
+            foreach (List<CullEntry> lodEntries in Lods.Values)
+                SortEntries(lodEntries);
+            return entries;
+        }
+
+        private static void SortEntries(List<CullEntry> entries)
+        {
             entries.Sort((left, right) =>
             {
                 ClientPrimitive? leftPrimitive = left.ClientPrimitive;
@@ -101,7 +120,6 @@ public static class CullingManager
                 }
                 return left.Order.CompareTo(right.Order);
             });
-            return entries;
         }
 
         public int SelectLod(float squaredDistance, int currentLod)
@@ -185,6 +203,8 @@ public static class CullingManager
         public bool PausePrimitiveSends;
         public bool NeedsResync;
         public bool ForceScan;
+        public bool HasTransitions;
+        public float NextScan;
     }
 
     private readonly struct SendUsage
@@ -636,6 +656,7 @@ public static class CullingManager
         if (!group.Lods.TryGetValue(lod, out List<CullEntry>? entries))
             group.Lods[lod] = entries = [];
         entries.Add(new CullEntry { Identity = identity, Order = order });
+        group.EntriesUnsorted = true;
         IdentityGroups[identity] = group;
     }
 
@@ -643,6 +664,7 @@ public static class CullingManager
     {
         if (group.Anchor == null)
             return;
+        group.RefreshAnchorPosition();
         SpatialCell cell = GetSpatialCell(group.AnchorPosition);
         if (!SpatialBuckets.TryGetValue(cell, out HashSet<CullGroup>? bucket))
             SpatialBuckets[cell] = bucket = [];
@@ -717,8 +739,7 @@ public static class CullingManager
         while (_running)
         {
             float now = Time.realtimeSinceStartup;
-            bool scan = now >= nextScan;
-            if (scan)
+            if (now >= nextScan)
             {
                 nextScan = now + _updateInterval;
                 RefreshMovedGroups();
@@ -726,12 +747,12 @@ public static class CullingManager
                     RecalculateMaximumSpatialDistance();
             }
 
-            UpdateAllPlayers(scan);
+            UpdateAllPlayers();
             yield return Timing.WaitForSeconds(_sendInterval);
         }
     }
 
-    private static void UpdateAllPlayers(bool scan)
+    private static void UpdateAllPlayers()
     {
         ReadyPlayers.Clear();
         foreach (Player player in Player.List)
@@ -788,7 +809,6 @@ public static class CullingManager
                 int used = UpdatePlayer(
                     player,
                     connection,
-                    scan,
                     ref identityGlobalBudget,
                     ref primitiveGlobalBudget,
                     ref primitiveGlobalByteBudget,
@@ -899,7 +919,6 @@ public static class CullingManager
     private static int UpdatePlayer(
         Player player,
         NetworkConnectionToClient connection,
-        bool scan,
         ref int identityGlobalBudget,
         ref int primitiveGlobalBudget,
         ref int primitiveGlobalByteBudget,
@@ -918,6 +937,7 @@ public static class CullingManager
                 PrimitiveByteTokens = _primitiveByteBurst,
                 LastTokenUpdate = now,
                 NextPressureSample = now,
+                NextScan = now,
             };
         }
 
@@ -925,17 +945,24 @@ public static class CullingManager
             PrepareConnectionResync(playerState, connection);
 
         bool forceScan = playerState.ForceScan;
-        if (scan || forceScan)
+        if (now >= playerState.NextScan || forceScan)
         {
+            // 全員の距離判定が同じティックに重ならないよう、接続ごとに位相をずらす。
+            float phase = connection.connectionId % 5 / 5f * _updateInterval;
+            playerState.NextScan = (Mathf.Floor((now - phase) / _updateInterval) + 1f) * _updateInterval + phase;
             playerState.ForceScan = false;
             ScanPlayer(player, playerState, forceScan);
         }
 
         playerState.Transitions.Clear();
-        foreach (KeyValuePair<CullGroup, ViewState> pair in playerState.Views)
-            if (pair.Value.IsTransitioning)
-                playerState.Transitions.Add(new TransitionWork(pair.Key, pair.Value));
-        playerState.Transitions.Sort(CompareTransitions);
+        if (playerState.HasTransitions)
+        {
+            foreach (KeyValuePair<CullGroup, ViewState> pair in playerState.Views)
+                if (pair.Value.IsTransitioning)
+                    playerState.Transitions.Add(new TransitionWork(pair.Key, pair.Value));
+            playerState.Transitions.Sort(CompareTransitions);
+            playerState.HasTransitions = playerState.Transitions.Count > 0;
+        }
 
         int identityBudget = Math.Min(_objectsPerUpdate, identityGlobalBudget);
         SendUsage identityUsage = ProcessTransitionLane(
@@ -1008,6 +1035,7 @@ public static class CullingManager
             state.ShowIndex = 0;
             state.HideIndex = 0;
             state.IsTransitioning = visible.Count > 0 || desiredLod >= 0;
+            playerState.HasTransitions |= state.IsTransitioning;
             state.PendingDowngradeLod = NoPendingDowngrade;
         }
         playerState.NeedsResync = false;
@@ -1177,10 +1205,18 @@ public static class CullingManager
         if (now >= _nextGlobalPressureSample)
         {
             _nextGlobalPressureSample = now + PressureSampleInterval;
+            // 1 人あたりの最低レートを全員分は必ず確保する。固定の下限だと、人数が多いときや
+            // マップロードで一時的にフレームが伸びた直後に、全員の表示が極端に遅くなる。
+            float floor = Math.Min(
+                _initialGlobalPrimitiveRate,
+                Math.Max(_initialPrimitiveRate, _minimumPrimitiveRate * ReadyPlayers.Count));
             if (Time.unscaledDeltaTime > 0.03f)
-                _globalPrimitiveRate = Math.Max(_initialPrimitiveRate, _globalPrimitiveRate * 0.5f);
+                _globalPrimitiveRate = Math.Max(floor, _globalPrimitiveRate * 0.5f);
             else if (Time.unscaledDeltaTime > 0.022f)
-                _globalPrimitiveRate = Math.Max(_initialPrimitiveRate, _globalPrimitiveRate * 0.8f);
+                _globalPrimitiveRate = Math.Max(floor, _globalPrimitiveRate * 0.8f);
+            else if (_globalPrimitiveRate < _initialGlobalPrimitiveRate)
+                // 一時的な負荷から初期レートまでは素早く戻し、そこから先だけ慎重に上げる。
+                _globalPrimitiveRate = Math.Min(_initialGlobalPrimitiveRate, Math.Max(floor, _globalPrimitiveRate * 1.5f));
             else
                 _globalPrimitiveRate = Math.Min(
                     GetMaximumGlobalRate(),
@@ -1219,11 +1255,11 @@ public static class CullingManager
 
         if (hasViewPosition)
         {
-            SpatialCell center = GetSpatialCell(viewPosition);
-            int radius = Mathf.CeilToInt(_maxSpatialDistance / _spatialCellSize) + 1;
-            for (int x = center.X - radius; x <= center.X + radius; x++)
-                for (int y = center.Y - radius; y <= center.Y + radius; y++)
-                    for (int z = center.Z - radius; z <= center.Z + radius; z++)
+            SpatialCell min = GetSpatialCell(viewPosition - Vector3.one * _maxSpatialDistance);
+            SpatialCell max = GetSpatialCell(viewPosition + Vector3.one * _maxSpatialDistance);
+            for (int x = min.X; x <= max.X; x++)
+                for (int y = min.Y; y <= max.Y; y++)
+                    for (int z = min.Z; z <= max.Z; z++)
                         if (SpatialBuckets.TryGetValue(new SpatialCell(x, y, z), out HashSet<CullGroup>? bucket))
                             scanGroups.UnionWith(bucket);
         }
@@ -1235,7 +1271,8 @@ public static class CullingManager
         float now = Time.realtimeSinceStartup;
         foreach (CullGroup group in scanGroups)
         {
-            if (group.Anchor == null)
+            // 距離判定つきのスキマティック所属グループは、破棄を RefreshMovedGroups が片付ける。
+            if ((group.AlwaysVisible || group.Owner is null) && group.Anchor == null)
                 continue;
             if (!playerState.Views.TryGetValue(group, out ViewState? state))
                 playerState.Views[group] = state = new ViewState();
@@ -1254,7 +1291,10 @@ public static class CullingManager
                 continue;
 
             if (!state.IsTransitioning && requested != state.CurrentLod)
+            {
                 BeginTransition(group, state, requested);
+                playerState.HasTransitions = true;
+            }
             else if (state.IsTransitioning)
                 state.RequestedLod = requested;
         }

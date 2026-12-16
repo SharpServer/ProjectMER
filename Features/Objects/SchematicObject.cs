@@ -20,18 +20,6 @@ namespace ProjectMER.Features.Objects;
 
 public class SchematicObject : MonoBehaviour
 {
-    private readonly struct OriginalPrimitiveState
-    {
-        public OriginalPrimitiveState(Color color, PrimitiveFlags flags)
-        {
-            Color = color;
-            Flags = flags;
-        }
-
-        public Color Color { get; }
-        public PrimitiveFlags Flags { get; }
-    }
-
     /// <summary>
     /// Gets the schematic name.
     /// </summary>
@@ -191,13 +179,15 @@ public class SchematicObject : MonoBehaviour
     public void RestoreOriginalState()
     {
         PrepareForDynamicPrimitiveState();
-        foreach (KeyValuePair<PrimitiveObjectToy, OriginalPrimitiveState> pair in _originalPrimitiveStates)
+        foreach (SchematicBlockEntry entry in _entries)
         {
-            if (pair.Key == null)
+            if (entry.BlockType != BlockType.Primitive || !entry.IsAlive ||
+                !entry.GameObject.TryGetComponent(out PrimitiveObjectToy primitive))
                 continue;
 
-            pair.Key.NetworkMaterialColor = pair.Value.Color;
-            pair.Key.NetworkPrimitiveFlags = pair.Value.Flags;
+            if (entry.Data.Properties.TryGetValueSafe("Color", out object color))
+                primitive.NetworkMaterialColor = color.ToString().GetColorFromString();
+            primitive.NetworkPrimitiveFlags = entry.Data.GetPrimitiveFlags();
         }
     }
 
@@ -208,6 +198,12 @@ public class SchematicObject : MonoBehaviour
     {
         get
         {
+            for (; _materializedEntries < _entries.Count; _materializedEntries++)
+            {
+                if (_entries[_materializedEntries].IsAlive)
+                    _blocks.Add(_entries[_materializedEntries].Component);
+            }
+
             _blocks.RemoveAll(block => block == null);
             return _blocks;
         }
@@ -219,41 +215,39 @@ public class SchematicObject : MonoBehaviour
     /// </summary>
     public SchematicBlock? FindBlock(string name, bool allowPartial = true)
     {
-        SchematicBlock? exact = null;
-        SchematicBlock? partial = null;
+        SchematicBlockEntry? partial = null;
 
-        foreach (SchematicBlock block in Blocks)
+        foreach (SchematicBlockEntry entry in _entries)
         {
-            if (string.Equals(block.BlockName, name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(entry.Data.Name, name, StringComparison.OrdinalIgnoreCase))
             {
-                exact = block;
-                break;
+                if (entry.IsAlive)
+                    return entry.Component;
             }
-
-            if (allowPartial && partial == null &&
-                block.BlockName?.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+            else if (allowPartial && partial == null && entry.IsAlive &&
+                entry.Data.Name?.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                partial = block;
+                partial = entry;
             }
         }
 
-        return exact ?? partial;
+        return partial?.Component;
     }
 
     /// <summary>
     /// 名前でブロックを列挙する。<paramref name="allowPartial"/> が true なら部分一致も含む。
     /// </summary>
     public IEnumerable<SchematicBlock> FindBlocks(string name, bool allowPartial = true)
-        => Blocks.Where(block =>
+        => SelectBlocks(entry =>
             allowPartial
-                ? block.BlockName?.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0
-                : string.Equals(block.BlockName, name, StringComparison.OrdinalIgnoreCase));
+                ? entry.Data.Name?.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0
+                : string.Equals(entry.Data.Name, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// ブロック種別（Primitive / Light / Pickup / Interactable など）で列挙する。
     /// </summary>
     public IEnumerable<SchematicBlock> FindBlocks(BlockType blockType)
-        => Blocks.Where(block => block.BlockType == blockType);
+        => SelectBlocks(entry => entry.BlockType == blockType);
 
     /// <summary>
     /// 条件式でブロックを列挙する。
@@ -267,15 +261,19 @@ public class SchematicObject : MonoBehaviour
     /// </summary>
     public IEnumerable<T> FindBlockComponents<T>(string? blockName = null) where T : Component
     {
-        foreach (SchematicBlock block in Blocks)
+        // SchematicBlock 自身（や基底型）を要求された場合だけは、コンポーネントを揃えてから探す。
+        if (typeof(T).IsAssignableFrom(typeof(SchematicBlock)))
+            _ = Blocks;
+
+        foreach (SchematicBlockEntry entry in _entries)
         {
-            if (blockName != null &&
-                block.BlockName?.IndexOf(blockName, StringComparison.OrdinalIgnoreCase) < 0)
+            if (!entry.IsAlive || (blockName != null &&
+                entry.Data.Name?.IndexOf(blockName, StringComparison.OrdinalIgnoreCase) < 0))
             {
                 continue;
             }
 
-            if (block.TryGetComponent(out T component))
+            if (entry.GameObject.TryGetComponent(out T component))
                 yield return component;
         }
     }
@@ -284,20 +282,46 @@ public class SchematicObject : MonoBehaviour
     /// ObjectPrefabSchematicInfo のキーでブロックを取得する（大文字小文字無視）。
     /// </summary>
     public SchematicBlock? FindBlockByKey(string key)
-        => Blocks.FirstOrDefault(block =>
-            string.Equals(block.ObjectPrefabKey, key, StringComparison.OrdinalIgnoreCase));
+        => SelectBlocks(entry => string.Equals(
+            entry.Data.Properties.GetString(SchematicBlock.ObjectPrefabKeyProperty),
+            key,
+            StringComparison.OrdinalIgnoreCase)).FirstOrDefault();
 
     /// <summary>
     /// ObjectPrefabSchematicInfo のキーを持つ（= ObjectPrefab 管理対象の）ブロックを列挙する。
     /// </summary>
     public IEnumerable<SchematicBlock> GetPrefabManagedBlocks()
-        => Blocks.Where(block => block.HasObjectPrefabKey);
+        => SelectBlocks(entry => entry.HasObjectPrefabKey);
 
     /// <summary>
     /// スキマティック内オブジェクト ID からブロックを取得する。
     /// </summary>
     public SchematicBlock? GetBlockById(int objectId)
-        => Blocks.FirstOrDefault(block => block.ObjectId == objectId);
+        => SelectBlocks(entry => entry.Data.ObjectId == objectId).FirstOrDefault();
+
+    private IEnumerable<SchematicBlock> SelectBlocks(Func<SchematicBlockEntry, bool> predicate)
+    {
+        foreach (SchematicBlockEntry entry in _entries)
+        {
+            if (entry.IsAlive && predicate(entry))
+                yield return entry.Component;
+        }
+    }
+
+    internal bool TryGetBlockEntry(GameObject block, out SchematicBlockEntry entry) =>
+        _entriesByObject.TryGetValue(block.GetInstanceID(), out entry);
+
+    /// <summary>自身から親方向へ最も近いブロックの GameObject を返す。</summary>
+    internal GameObject? GetOwningBlockObject(Transform target)
+    {
+        for (Transform? current = target; current != null && current != transform; current = current.parent)
+        {
+            if (_entriesByObject.TryGetValue(current.gameObject.GetInstanceID(), out SchematicBlockEntry entry))
+                return entry.GameObject;
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// スキマティック内オブジェクト ID から Transform を取得する
@@ -324,7 +348,8 @@ public class SchematicObject : MonoBehaviour
         List<SchematicTeleportData>? teleportDataList = LoadTeleportData();
         var parentBlockIds = new HashSet<int>(data.Blocks.Select(block => block.ParentId));
         AddTeleportParentIds(parentBlockIds, teleportDataList);
-        CreateRecursiveFromID(data.RootObjectId, data.Blocks, transform, parentBlockIds, options);
+        foreach (SchematicBlockData block in BuildCreationOrder(data.RootObjectId, data.Blocks))
+            CreateObject(block, GetParentTransform(block), !parentBlockIds.Contains(block.ObjectId), options);
 
         AddRigidbodies();
         AddTeleports(teleportDataList);
@@ -361,8 +386,6 @@ public class SchematicObject : MonoBehaviour
         };
 
         // GameObject を作らず、親→子の生成順序だけを先に決定する（O(n)）。
-        // 元の CreateRecursiveFromID は List.Find/FindAll を各ノードで呼ぶ O(n^2) 構造だったため、
-        // ここで辞書ベースの走査に置き換え、大規模スキマティックでのアルゴリズム的な遅さも解消する。
         List<SchematicBlockData> creationOrder = BuildCreationOrder(data.RootObjectId, data.Blocks);
         List<SchematicTeleportData>? teleportDataList = LoadTeleportData();
         var parentBlockIds = new HashSet<int>(data.Blocks.Select(block => block.ParentId));
@@ -372,10 +395,9 @@ public class SchematicObject : MonoBehaviour
 
         foreach (SchematicBlockData block in creationOrder)
         {
-            Transform parentTransform = ObjectFromId.TryGetValue(block.ParentId, out Transform parentTf) ? parentTf : transform;
-            CreateObject(block, parentTransform, !parentBlockIds.Contains(block.ObjectId), options);
+            CreateObject(block, GetParentTransform(block), !parentBlockIds.Contains(block.ObjectId), options);
 
-            if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+            if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
             {
                 yield return Timing.WaitForOneFrame;
                 stopwatch.Restart();
@@ -396,33 +418,11 @@ public class SchematicObject : MonoBehaviour
         onComplete?.Invoke(this);
     }
 
-    private void CreateRecursiveFromID(
-        int id,
-        List<SchematicBlockData> blocks,
-        Transform parentGameObject,
-        HashSet<int> parentBlockIds,
-        SchematicSpawnOptions? options)
-    {
-        SchematicBlockData self = blocks.Find(c => c.ObjectId == id);
-        Transform childGameObjectTransform = CreateObject(
-            self,
-            parentGameObject,
-            self != null && !parentBlockIds.Contains(self.ObjectId),
-            options) ?? transform;
-        int[] parentSchematics = blocks.Where(bl => bl.BlockType == BlockType.Schematic).Select(bl => bl.ObjectId).ToArray();
-
-        foreach (SchematicBlockData block in blocks.FindAll(c => c.ParentId == id))
-        {
-            if (parentSchematics.Contains(block.ParentId))
-                continue;
-
-            CreateRecursiveFromID(block.ObjectId, blocks, childGameObjectTransform, parentBlockIds, options);
-        }
-    }
+    private Transform GetParentTransform(SchematicBlockData block) =>
+        ObjectFromId.TryGetValue(block.ParentId, out Transform parent) ? parent : transform;
 
     /// <summary>
-    /// <see cref="CreateRecursiveFromID"/> と同じ親→子の訪問順序を、GameObject を作らずに
-    /// 辞書ベースの走査（O(n)）で求める。
+    /// 親→子の生成順（深さ優先）を、GameObject を作らずに辞書ベースの走査（O(n)）で求める。
     /// </summary>
     private static List<SchematicBlockData> BuildCreationOrder(int rootId, List<SchematicBlockData> blocks)
     {
@@ -461,7 +461,7 @@ public class SchematicObject : MonoBehaviour
             if (!childrenByParent.TryGetValue(id, out List<SchematicBlockData> children))
                 continue;
 
-            // Stack は LIFO なので、元の再帰と同じ左から右の訪問順序を保つには逆順に積む。
+            // Stack は LIFO なので、左から右の訪問順序を保つには逆順に積む。
             for (int i = children.Count - 1; i >= 0; i--)
             {
                 SchematicBlockData child = children[i];
@@ -484,24 +484,15 @@ public class SchematicObject : MonoBehaviour
         if (block == null)
             return null;
 
-        GameObject gameObject = block.Create(this, parentTransform, isLeaf, options?.PrimitiveColorOverride);
-
-        if (block.BlockType == BlockType.Primitive &&
-            gameObject.TryGetComponent(out PrimitiveObjectToy originalPrimitive))
-        {
-            Color originalColor = block.Properties != null &&
-                block.Properties.TryGetValue("Color", out object colorValue)
-                    ? colorValue.ToString().GetColorFromString()
-                    : originalPrimitive.NetworkMaterialColor;
-            _originalPrimitiveStates[originalPrimitive] = new OriginalPrimitiveState(
-                originalColor,
-                originalPrimitive.NetworkPrimitiveFlags);
-        }
+        bool dormant = isLeaf && PrimitiveOptimizationManager.CanCreateDormant(this, block, parentTransform);
+        GameObject gameObject = block.Create(this, parentTransform, isLeaf, options?.PrimitiveColorOverride, dormant);
 
         // Attach metadata before primitive eligibility is checked. ObjectPrefab-managed blocks and
         // the precomputed leaf flag must be known before deciding to suppress native NetworkSpawn.
-        SchematicBlock schematicBlock = gameObject.AddComponent<SchematicBlock>();
-        schematicBlock.Init(this, block);
+        var entry = new SchematicBlockEntry(this, block, gameObject);
+        _entries.Add(entry);
+        _entriesByObject[gameObject.GetInstanceID()] = entry;
+        SchematicCustomHitbox.Attach(entry);
 
         // NetworkIdentity を持たない GO（確率外れ Pickup / 遅延スポーナー等）は Spawn しない
 		if (gameObject.TryGetComponent(out NetworkIdentity identity))
@@ -514,10 +505,16 @@ public class SchematicObject : MonoBehaviour
 
 			// Pickup.Create 等で既に Spawn 済み (netId != 0) のものを再 Spawn すると
 			// "already spawned" 警告が出るだけなのでスキップする
-            if (!deferPrimitiveSpawn && identity.netId == 0)
-				NetworkServer.Spawn(gameObject);
+            if (!deferPrimitiveSpawn && dormant)
+                gameObject.SetActive(true);
+
+            if (!deferPrimitiveSpawn)
+            {
+                if (identity.netId == 0)
+                    NetworkServer.Spawn(gameObject);
+                PrimitiveTransformSync.Track(primitive);
+            }
 		}
-        _blocks.Add(schematicBlock);
 
         // ObjectId が重複したデータでもマップロード全体を巻き込んで失敗させない
         // (RootObjectId と衝突するケースも含む。最初に登録された Transform を優先する)
@@ -868,20 +865,23 @@ public class SchematicObject : MonoBehaviour
 
     private void ForEachPrimitive(Action<PrimitiveObjectToy> action)
     {
-        foreach (PrimitiveObjectToy primitive in _originalPrimitiveStates.Keys.ToArray())
+        foreach (SchematicBlockEntry entry in _entries)
         {
-            if (primitive != null)
+            if (entry.BlockType == BlockType.Primitive && entry.IsAlive &&
+                entry.GameObject.TryGetComponent(out PrimitiveObjectToy primitive))
                 action(primitive);
         }
     }
 
     internal Dictionary<int, Transform> ObjectFromId = [];
 
+    private readonly List<SchematicBlockEntry> _entries = [];
+    private readonly Dictionary<int, SchematicBlockEntry> _entriesByObject = [];
     private readonly List<SchematicBlock> _blocks = [];
+    private int _materializedEntries;
     private readonly List<GameObject> _attachedBlocks = [];
     private readonly List<NetworkIdentity> _networkIdentities = [];
     private readonly List<AdminToyBase> _adminToyBases = [];
     private readonly Dictionary<GameObject, RuntimeAnimatorController> _animators = [];
-    private readonly Dictionary<PrimitiveObjectToy, OriginalPrimitiveState> _originalPrimitiveStates = [];
     private bool _usesDynamicPrimitiveState;
 }

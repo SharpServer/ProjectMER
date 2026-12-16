@@ -10,6 +10,7 @@ using Mirror;
 using ProjectMER.Configs;
 using ProjectMER.Features.Objects;
 using ProjectMER.Features.Enums;
+using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Serializable.Schematics;
 using UnityEngine;
 
@@ -264,6 +265,24 @@ public static class PrimitiveOptimizationManager
         return true;
     }
 
+    /// <summary>
+    /// 見た目専用の末端プリミティブを、最初から休眠状態（非アクティブ）で作ってよいか。
+    /// 本体は最終的に <see cref="TryOptimize"/> で非アクティブ化されるため、生成時点でそうしておけば
+    /// Start（部屋判定レイキャスト・コライダー作り直し）と毎フレームの LateUpdate を丸ごと省ける。
+    /// 静的判定などの本審査は従来どおり <see cref="TryDefer(SchematicObject, PrimitiveObjectToy, bool)"/> 以降で行う。
+    /// </summary>
+    internal static bool CanCreateDormant(SchematicObject owner, SchematicBlockData block, Transform parent)
+    {
+        return block.BlockType == BlockType.Primitive && IsEnabled &&
+            CurrentConfig?.PrimitiveDeactivateNoncollidableAssumedStatic == true &&
+            IsMainThread() && NetworkServer.active && owner.AllowPrimitiveOptimization &&
+            string.IsNullOrEmpty(block.AnimatorName) &&
+            block.GetPrimitiveFlags() == PrimitiveFlags.Visible &&
+            owner.transform.parent == null &&
+            parent.TryGetComponent(out NetworkIdentity identity) && identity.netId != 0 &&
+            block.Properties.GetString("CustomHitboxGroup").Length == 0;
+    }
+
     private static bool IsStructuralSurface(PrimitiveObjectToy toy)
     {
         Vector3 dimensions = toy.NetworkPrimitiveType switch
@@ -315,8 +334,8 @@ public static class PrimitiveOptimizationManager
 
             Transform root = toy.transform.parent;
             if (root == null || !visited.Add(root.GetInstanceID()) ||
-                !root.TryGetComponent(out SchematicBlock block) || block.BlockType != BlockType.Empty ||
-                block.Schematic != owner || block.HasObjectPrefabKey || block.HasObjectPrefabTag ||
+                !owner.TryGetBlockEntry(root.gameObject, out SchematicBlockEntry block) || block.BlockType != BlockType.Empty ||
+                block.HasObjectPrefabKey || block.HasObjectPrefabTag ||
                 !root.TryGetComponent(out NetworkIdentity identity) || identity.netId == 0 || identity.serverOnly ||
                 !IsStaticHierarchy(owner, root))
                 continue;
@@ -347,7 +366,7 @@ public static class PrimitiveOptimizationManager
                 continue;
             groups.Add(group);
             if (CurrentConfig?.PrimitiveDiagnosticsEnabled == true)
-                Logger.Info($"[Collision] {owner.Name}/{block.BlockName} (id={block.ObjectId}): " +
+                Logger.Info($"[Collision] {owner.Name}/{block.Data.Name} (id={block.Data.ObjectId}): " +
                             $"{members.Count} panel colliders -> 1, size={Vector3.Scale(bounds.size, scale):F3} m.");
         }
     }
@@ -363,7 +382,7 @@ public static class PrimitiveOptimizationManager
         {
             Transform t = parent.GetChild(i);
             if (--remaining < 0 || !t.gameObject.activeInHierarchy ||
-                !t.TryGetComponent(out SchematicBlock block) || block.Schematic != owner ||
+                !owner.TryGetBlockEntry(t.gameObject, out SchematicBlockEntry block) ||
                 block.HasObjectPrefabKey || block.HasObjectPrefabTag ||
                 !IsStaticHierarchy(owner, t))
                 return false;
@@ -694,7 +713,7 @@ public static class PrimitiveOptimizationManager
         OptimizedPrimitive item,
         HashSet<PrimitiveObjectToy> restored)
     {
-        if (item.Primitive == null || !restored.Add(item.Primitive))
+        if (item.Primitive == null || item.Client.IsDestroyed || !restored.Add(item.Primitive))
             return;
 
         CullingManager.UnregisterClientPrimitive(item.Client);
@@ -723,33 +742,60 @@ public static class PrimitiveOptimizationManager
         if (!IsMainThread() || primitive == null)
             return false;
 
-        if (primitive.TryGetComponent(out SchematicBlock block) && block.Schematic != null &&
-            CollisionGroups.TryGetValue(block.Schematic, out var groups) &&
+        SchematicObject? owner = primitive.GetComponentInParent<SchematicObject>(true);
+        if (owner == null)
+            return false;
+
+        if (CollisionGroups.TryGetValue(owner, out var groups) &&
             groups.Any(group => group.Members.Contains(primitive)))
-            return PromoteSchematic(block.Schematic);
+            return PromoteSchematic(owner);
 
-        foreach (KeyValuePair<SchematicObject, OwnerState> pair in Owners.ToArray())
+        if (Owners.TryGetValue(owner, out OwnerState? state))
         {
-            OptimizedPrimitive? item = pair.Value.Items.FirstOrDefault(candidate => candidate.Primitive == primitive);
-            if (item == null)
-                continue;
+            int index = state.Items.FindIndex(candidate => ReferenceEquals(candidate.Primitive, primitive));
+            if (index >= 0)
+            {
+                OptimizedPrimitive item = state.Items[index];
+                state.Items.RemoveAt(index);
+                CullingManager.UnregisterClientPrimitive(item.Client);
+                item.Client.Invalidate();
+                RestoreNative(item, spawn: NetworkServer.active);
+                if (state.Items.Count == 0)
+                    Owners.Remove(owner);
+                return true;
+            }
+        }
 
-            pair.Value.Items.Remove(item);
-            CullingManager.UnregisterClientPrimitive(item.Client);
-            item.Client.Invalidate();
-            RestoreNative(item, spawn: NetworkServer.active);
-            if (pair.Value.Items.Count == 0)
-                Owners.Remove(pair.Key);
+        if (Pending.TryGetValue(owner, out PendingBatch? pending) &&
+            (pending.Solids.Remove(primitive) || pending.Visuals.Remove(primitive)))
+        {
+            SpawnNative(primitive);
             return true;
         }
 
-        foreach (KeyValuePair<SchematicObject, PendingBatch> pair in Pending.ToArray())
+        // 最適化待ちの行列にいる間も昇格できるようにする。ここで false を返すと、呼び出し側は
+        // スキマティック全体の昇格へフォールバックし、数千個がネイティブ同期へ落ちる。
+        foreach (FinalizeWork work in FinalizationQueue)
         {
-            if (!pair.Value.Solids.Remove(primitive) && !pair.Value.Visuals.Remove(primitive))
+            if (work.Invalidated || !ReferenceEquals(work.Owner, owner))
                 continue;
-            if (NetworkServer.active && primitive.netIdentity != null && primitive.netIdentity.netId == 0)
-                NetworkServer.Spawn(primitive.gameObject);
-            return true;
+
+            int candidate = work.Candidates.FindIndex(work.Index, item => ReferenceEquals(item, primitive));
+            if (candidate >= 0)
+            {
+                work.Candidates[candidate] = null!;
+                SpawnNative(primitive);
+                return true;
+            }
+
+            // ClusterInputs がリスト内の位置を参照しているので、要素は残したままクライアント側だけ無効化する。
+            OptimizedPrimitive? optimized = work.Optimized.Find(item => ReferenceEquals(item.Primitive, primitive));
+            if (optimized != null && !optimized.Client.IsDestroyed)
+            {
+                optimized.Client.Invalidate();
+                RestoreNative(optimized, spawn: NetworkServer.active);
+                return true;
+            }
         }
 
         return false;
@@ -776,7 +822,9 @@ public static class PrimitiveOptimizationManager
         // A near-zero budget makes initial payload generation take minutes because each primitive
         // requires main-thread Unity/Mirror serialization. Preserve at least 1 ms of forward
         // progress while still backing off from the configured ceiling on slow frames.
-        float budgetMs = Math.Max(Math.Min(1f, configuredBudgetMs), configuredBudgetMs * frameScale);
+        float budgetMs = MapUtils.IsUnattended
+            ? MapUtils.GetLoadFrameBudgetMs(configuredBudgetMs)
+            : Math.Max(Math.Min(1f, configuredBudgetMs), configuredBudgetMs * frameScale);
         Stopwatch stopwatch = Stopwatch.StartNew();
         // Failed plans already have disabled native primitives, so restoration takes priority over
         // applying or creating more optimized work.
@@ -797,7 +845,8 @@ public static class PrimitiveOptimizationManager
         {
             OptimizedPrimitive item = NativeRestoreQueue.Dequeue();
             if (item.Owner == null || item.Primitive == null ||
-                !Owners.TryGetValue(item.Owner, out OwnerState? state) || !state.Items.Remove(item))
+                !Owners.TryGetValue(item.Owner, out OwnerState? state) || !state.Items.Remove(item) ||
+                item.Client.IsDestroyed)
                 continue;
 
             CullingManager.UnregisterClientPrimitive(item.Client);
@@ -881,7 +930,9 @@ public static class PrimitiveOptimizationManager
             WasEnabled = primitive.enabled,
             WasRendererEnabled = primitive._renderer != null && primitive._renderer.enabled,
             WasColliderEnabled = primitive._collider != null && primitive._collider.enabled,
-            WasActiveSelf = primitive.gameObject.activeSelf,
+            // 休眠状態で生成した個体も、ネイティブへ戻すときは有効化して構築させる。
+            WasActiveSelf = primitive.gameObject.activeSelf || !primitive.didAwake,
+            WasDeactivated = !primitive.didAwake,
         };
         int optimizedIndex = work.Optimized.Count;
         ClusterInput clusterInput = CreateClusterInput(optimized, work.OwnerWorldToLocal, optimizedIndex);
@@ -896,7 +947,11 @@ public static class PrimitiveOptimizationManager
         if (primitive._collider != null)
             primitive._collider.enabled = client.IsCollidable;
         primitive.transform.hasChanged = false;
-        if (!client.IsCollidable && optimized.WasActiveSelf && IsLocallyStatic(primitive.transform) &&
+        if (optimized.WasDeactivated)
+        {
+            _deactivatedPrimitiveCount++;
+        }
+        else if (!client.IsCollidable && optimized.WasActiveSelf && IsLocallyStatic(primitive.transform) &&
             CurrentConfig?.PrimitiveDeactivateNoncollidableAssumedStatic == true)
         {
             // Capture all Unity/Mirror state before deactivation. No hierarchy/component lookup is
@@ -953,9 +1008,8 @@ public static class PrimitiveOptimizationManager
         PrimitiveObjectToy primitive = item.Primitive;
         Vector3 worldPosition = primitive.transform.position;
         Vector3 ownerLocalPosition = ownerWorldToLocal.MultiplyPoint3x4(worldPosition);
-        float halfDiagonal = primitive._collider != null
-            ? primitive._collider.bounds.extents.magnitude
-            : primitive.transform.lossyScale.magnitude * 0.5f;
+        // 当たり判定なしの個体は従来から 0（無効なコライダーの bounds は空）。描画距離の基準を変えない。
+        float halfDiagonal = item.Client.IsCollidable ? primitive._collider.bounds.extents.magnitude : 0f;
         return new ClusterInput(
             index,
             new PackedVector3(worldPosition),
@@ -1218,7 +1272,7 @@ public static class PrimitiveOptimizationManager
         // also protects marker/trigger components nested below an otherwise visual primitive.
         if (primitive.transform.childCount != 0)
             return false;
-        if (primitive.TryGetComponent(out SchematicBlock schematicBlock) && schematicBlock != null && schematicBlock.HasObjectPrefabKey)
+        if (owner.TryGetBlockEntry(primitive.gameObject, out SchematicBlockEntry block) && block.HasObjectPrefabKey)
             return false;
 
         // Explicitly allowlisted schematics skip the component walk. Other schematics are still
@@ -1277,7 +1331,10 @@ public static class PrimitiveOptimizationManager
         {
             if (component == null || component is Transform || component is Renderer || component is Collider ||
                 component is MeshFilter || component is NetworkIdentity || component is AdminToyBase ||
-                component is SchematicObject || component is SchematicBlock)
+                component is SchematicObject || component is SchematicBlock ||
+                // マップ配置の目印。生成完了後にルートへ付くため、拒否すると審査のタイミング次第で
+                // スキマティック全体がネイティブ同期へ落ちる。ルートの移動は親子関係で追従する。
+                component is MapEditorObject)
                 continue;
             // Anything else (including audio, particle or runtime movement components) can alter
             // state after the cached snapshot and therefore must remain a native object.
@@ -1443,8 +1500,18 @@ public static class PrimitiveOptimizationManager
 
     private static void SpawnNative(PrimitiveObjectToy primitive)
     {
-        if (primitive != null && NetworkServer.active && primitive.netIdentity != null && primitive.netIdentity.netId == 0)
+        if (primitive == null)
+            return;
+
+        // 休眠状態で作った個体。有効化で Awake が、次フレームの Start でメッシュとコライダーが揃う。
+        if (!primitive.didAwake)
+            primitive.gameObject.SetActive(true);
+
+        if (NetworkServer.active && primitive.netIdentity != null && primitive.netIdentity.netId == 0)
+        {
             NetworkServer.Spawn(primitive.gameObject);
+            PrimitiveTransformSync.Track(primitive);
+        }
     }
 
     private static bool IsOwnerGenerationAlive(SchematicObject owner, int generation)

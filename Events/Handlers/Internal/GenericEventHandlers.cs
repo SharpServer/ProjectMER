@@ -78,6 +78,7 @@ public class GenericEventsHandler : CustomEventsHandler
 		ClearEditorState();
 		ProjectMER.Singleton.Reloads.ResetRound();
 		MapUtils.ResetRoundState();
+		PrimitiveTransformSync.Clear();
 		PrimitiveOptimizationManager.Stop();
 		TeleportHelper.ResetRoundState();
 		TeleportObject.PruneDestroyedInstances();

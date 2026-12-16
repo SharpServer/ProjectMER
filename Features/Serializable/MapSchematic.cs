@@ -133,7 +133,7 @@ public class MapSchematic
 		{
 			RunSpawnAction(spawnAction);
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -146,7 +146,7 @@ public class MapSchematic
 		{
 			RunSpawnAction(spawnAction);
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -165,14 +165,18 @@ public class MapSchematic
 			try
 			{
 			while (spawn.MoveNext())
+			{
 				yield return spawn.Current;
+				// フレームをまたいだ待ち時間は処理時間に数えない。
+				stopwatch.Restart();
+			}
 			}
 			finally
 			{
 				spawn.Dispose();
 			}
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -183,7 +187,7 @@ public class MapSchematic
 		{
 			RunSpawnAction(() => SpawnObject(kVP.Key, kVP.Value));
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -196,14 +200,18 @@ public class MapSchematic
 			try
 			{
 			while (spawn.MoveNext())
+			{
 				yield return spawn.Current;
+				// フレームをまたいだ待ち時間は処理時間に数えない。
+				stopwatch.Restart();
+			}
 			}
 			finally
 			{
 				spawn.Dispose();
 			}
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -214,7 +222,7 @@ public class MapSchematic
 		{
 			RunSpawnAction(spawnAction);
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();
@@ -225,7 +233,7 @@ public class MapSchematic
 		{
 			RunSpawnAction(spawnAction);
 
-			if (stopwatch.Elapsed.TotalMilliseconds >= frameBudgetMs)
+			if (stopwatch.Elapsed.TotalMilliseconds >= MapUtils.GetLoadFrameBudgetMs(frameBudgetMs))
 			{
 				yield return Timing.WaitForOneFrame;
 				stopwatch.Restart();

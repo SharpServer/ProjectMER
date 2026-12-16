@@ -296,10 +296,6 @@ public sealed class ClientPrimitive
 
     private static float GetCollisionPriority(PrimitiveObjectToy primitive)
     {
-        if (primitive._collider != null)
-            return primitive._collider.bounds.size.sqrMagnitude;
-
-        Vector3 scale = primitive.transform.lossyScale;
-        return scale.sqrMagnitude;
+        return primitive._collider != null ? primitive._collider.bounds.size.sqrMagnitude : 0f;
     }
 }

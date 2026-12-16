@@ -89,7 +89,7 @@ internal static class SchematicWallPatch
                 (toy.PrimitiveFlags & PrimitiveFlags.Collidable) == 0 ||
                 box.GetComponentInParent<SchematicObject>() is not { } owner || owner.transform.parent != null ||
                 box.GetComponentInParent<Animator>() != null ||
-                (toy.TryGetComponent(out SchematicBlock block) && block.HasObjectPrefabKey))
+                (owner.TryGetBlockEntry(toy.gameObject, out var block) && block.HasObjectPrefabKey))
                 continue;
 
             Transform t = box.transform;

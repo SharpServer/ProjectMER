@@ -15,6 +15,15 @@ public static class MapUtils
 	/// <summary>分散ロードの1フレームあたり処理時間バジェット（ミリ秒）。</summary>
 	public const float DefaultLoadFrameBudgetMs = 8f;
 
+	/// <summary>プレイヤーが 1 人も接続していないときの 1 フレームあたりバジェット（ミリ秒）。</summary>
+	private const float UnattendedLoadFrameBudgetMs = 50f;
+
+	/// <summary>アイドルモード中（既定 1 fps）の 1 フレームあたりバジェット（ミリ秒）。</summary>
+	private const float IdleLoadFrameBudgetMs = 500f;
+
+	private static int _attendanceFrame = -1;
+	private static bool _isUnattended;
+
 	private static readonly Dictionary<string, CoroutineHandle> StaggeredLoads = [];
 
 	internal sealed class SchematicDataLoadResult
@@ -39,6 +48,35 @@ public static class MapUtils
 
 	/// <summary>True while one or more map schematics are still being loaded across frames.</summary>
 	internal static bool IsAnyStaggeredLoadInProgress => StaggeredLoads.Count > 0;
+
+	/// <summary>カクつきを感じるプレイヤーが 1 人もいないか（フレームごとに 1 回だけ判定する）。</summary>
+	internal static bool IsUnattended
+	{
+		get
+		{
+			int frame = UnityEngine.Time.frameCount;
+			if (_attendanceFrame != frame)
+			{
+				_attendanceFrame = frame;
+				_isUnattended = !ReferenceHub.AllHubs.Any(hub =>
+					hub != null && hub.Mode == CentralAuth.ClientInstanceMode.ReadyClient);
+			}
+
+			return _isUnattended;
+		}
+	}
+
+	/// <summary>
+	/// 現在のフレームで使ってよいロード時間。プレイヤーがいない間は大きく取り、
+	/// アイドルモードの 1 fps に引きずられてロードが何分にも伸びるのを防ぐ。
+	/// </summary>
+	internal static float GetLoadFrameBudgetMs(float configuredMs)
+	{
+		if (!IsUnattended)
+			return configuredMs;
+
+		return Math.Max(configuredMs, IdleMode.IdleModeActive ? IdleLoadFrameBudgetMs : UnattendedLoadFrameBudgetMs);
+	}
 
 	public static void SaveMap(string mapName)
 	{

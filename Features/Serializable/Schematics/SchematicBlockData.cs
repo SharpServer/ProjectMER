@@ -44,7 +44,8 @@ public class SchematicBlockData
 		SchematicObject schematicObject,
 		Transform parentTransform,
 		bool isLeaf,
-		Color? primitiveColorOverride = null)
+		Color? primitiveColorOverride = null,
+		bool dormant = false)
 	{
 		Vector3 localScale = Scale;
 		Quaternion localRotation = Quaternion.Euler(Rotation);
@@ -68,7 +69,7 @@ public class SchematicBlockData
 		GameObject gameObject = BlockType switch
 		{
 			BlockType.Empty => CreateEmpty(),
-			BlockType.Primitive => CreatePrimitive(primitiveType, primitiveColorOverride),
+			BlockType.Primitive => CreatePrimitive(primitiveType, primitiveColorOverride, dormant),
 			BlockType.Light => CreateLight(),
 			BlockType.Pickup => CreatePickup(schematicObject),
 			BlockType.Workstation => CreateWorkstation(),
@@ -87,7 +88,8 @@ public class SchematicBlockData
 		gameObject.name = Name;
 
 		Transform transform = gameObject.transform;
-		transform.SetParent(parentTransform);
+		// Waypoint だけは Scale を範囲として使い localScale を上書きしないので、従来どおりワールド寸法を保つ。
+		transform.SetParent(parentTransform, worldPositionStays: BlockType == BlockType.Waypoint);
 		transform.SetLocalPositionAndRotation(Position, localRotation);
 		
 		if (BlockType == BlockType.Waypoint)
@@ -167,29 +169,35 @@ public class SchematicBlockData
 		return primitive.gameObject;
 	}
 
-	private GameObject CreatePrimitive(PrimitiveType primitiveType, Color? colorOverride)
+	private GameObject CreatePrimitive(PrimitiveType primitiveType, Color? colorOverride, bool dormant)
 	{
-		PrimitiveObjectToy primitive = GameObject.Instantiate(PrefabManager.PrimitiveObject);
+		Color color = colorOverride ?? Properties["Color"].ToString().GetColorFromString();
+		PrimitiveObjectToy primitive = GameObject.Instantiate(dormant ? PrefabManager.DormantPrimitive : PrefabManager.PrimitiveObject);
+
+		if (dormant)
+		{
+			// SyncVar の hook（メッシュ・コライダー・マテリアルの構築）は、実際に有効化されたときの
+			// Start がまとめて行う。ここではクライアントへ送る値だけを持たせる。
+			primitive.PrimitiveType = (AdminToys.PrimitiveToyType)primitiveType;
+			primitive.MaterialColor = color;
+			primitive.PrimitiveFlags = GetPrimitiveFlags();
+			return primitive.gameObject;
+		}
 
 		primitive.NetworkPrimitiveType = (AdminToys.PrimitiveToyType)primitiveType;
-		primitive.NetworkMaterialColor = colorOverride ?? Properties["Color"].ToString().GetColorFromString();
-
-		PrimitiveFlags primitiveFlags;
-		if (Properties.TryGetValue("PrimitiveFlags", out object flags))
-		{
-			primitiveFlags = (PrimitiveFlags)Convert.ToByte(flags);
-		}
-		else
-		{
-			// Backward compatibility
-			primitiveFlags = PrimitiveFlags.Visible;
-			if (Scale.x >= 0f)
-				primitiveFlags |= PrimitiveFlags.Collidable;
-		}
-
-		primitive.NetworkPrimitiveFlags = primitiveFlags;
+		primitive.NetworkMaterialColor = color;
+		primitive.NetworkPrimitiveFlags = GetPrimitiveFlags();
 
 		return primitive.gameObject;
+	}
+
+	internal PrimitiveFlags GetPrimitiveFlags()
+	{
+		if (Properties.TryGetValue("PrimitiveFlags", out object flags))
+			return (PrimitiveFlags)Convert.ToByte(flags);
+
+		// Backward compatibility
+		return Scale.x >= 0f ? PrimitiveFlags.Visible | PrimitiveFlags.Collidable : PrimitiveFlags.Visible;
 	}
 
 	private static void NormalizeLeafPrimitive(

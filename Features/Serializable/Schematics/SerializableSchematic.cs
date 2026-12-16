@@ -97,7 +97,13 @@ public class SerializableSchematic : SerializableObject
 
 			Task<MapUtils.SchematicDataLoadResult> loadTask = MapUtils.LoadSchematicDataForStaggeredAsync(SchematicName);
 			while (!loadTask.IsCompleted)
-				yield return Timing.WaitForOneFrame;
+			{
+				// 誰もいなければ待つより読み切った方が速い（アイドルモードでは 1 フレームが 1 秒になる）。
+				if (MapUtils.IsUnattended)
+					loadTask.Wait();
+				else
+					yield return Timing.WaitForOneFrame;
+			}
 
 			MapUtils.SchematicDataLoadResult loadResult;
 			try

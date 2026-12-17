@@ -2,6 +2,7 @@
 using LabApi.Features.Permissions;
 using LabApi.Features.Wrappers;
 using ProjectMER.Commands.Modifying.Position.SubCommands;
+using ProjectMER.Features.Extensions;
 
 namespace ProjectMER.Commands.Modifying.Position;
 
@@ -42,7 +43,7 @@ public class Position : ParentCommand
 			return false;
 		}
 
-		Player? player = Player.Get(sender);
+		sender.TryResolvePlayer(out Player? player);
 		if (player is null)
 		{
 			response = "This command can't be run from the server console.";

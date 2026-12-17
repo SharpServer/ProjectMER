@@ -3,6 +3,7 @@ using System.Globalization;
 using LabApi.Features.Permissions;
 using LabApi.Features.Wrappers;
 using ProjectMER.Features;
+using ProjectMER.Features.Extensions;
 using ProjectMER.Features.Objects;
 using ProjectMER.Features.Serializable;
 using ProjectMER.Features.ToolGun;
@@ -31,7 +32,7 @@ public class Select : ICommand
 			return false;
 		}
 
-		Player? player = Player.Get(sender);
+		sender.TryResolvePlayer(out Player? player);
 		if (player is null)
 		{
 			response = "This command can't be run from the server console.";

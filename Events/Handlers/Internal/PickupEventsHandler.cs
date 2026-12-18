@@ -19,8 +19,6 @@ public class PickupEventsHandler : CustomEventsHandler
 
 	public override void OnPlayerSearchingPickup(PlayerSearchingPickupEventArgs ev)
 	{
-		Logger.Debug($"PickupDiag Searching serial={ev.Pickup.Serial} type={ev.Pickup.Type} " +
-		             $"button={ButtonPickups.ContainsKey(ev.Pickup.Serial)} allowed={ev.IsAllowed}");
 		if (!ButtonPickups.TryGetValue(ev.Pickup.Serial, out SchematicObject schematic))
 			return;
 
@@ -30,10 +28,6 @@ public class PickupEventsHandler : CustomEventsHandler
 
 	public override void OnPlayerPickingUpItem(PlayerPickingUpItemEventArgs ev)
 	{
-		Logger.Debug($"PickupDiag PickingUp serial={ev.Pickup.Serial} type={ev.Pickup.Type} " +
-		             $"mapped={ev.Pickup.Transform.TryGetComponentInParent(out MapEditorObject _)} " +
-		             $"customUse={CustomItemPickupUses.ContainsKey(ev.Pickup.Serial)} " +
-		             $"usesLeft={PickupUsesLeft.ContainsKey(ev.Pickup.Serial)} allowed={ev.IsAllowed}");
 		if (!ev.Pickup.Transform.TryGetComponentInParent(out MapEditorObject _))
 			return;
 

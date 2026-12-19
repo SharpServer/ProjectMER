@@ -1,7 +1,6 @@
 using InventorySystem.Items.Firearms.Attachments;
 using LabApi.Features.Wrappers;
 using MapGeneration.Distributors;
-using Mirror;
 using ProjectMER.Features.Extensions;
 using UnityEngine;
 
@@ -31,8 +30,7 @@ public class SerializableWorkstation : SerializableObject
 			StructureTransformSync.Attach(structure);
 		}
 
-		NetworkServer.UnSpawn(workstation.gameObject);
-		NetworkServer.Spawn(workstation.gameObject);
+		StructureTransformSync.SpawnOrSync(workstation.gameObject);
 
 		return workstation.gameObject;
 	}

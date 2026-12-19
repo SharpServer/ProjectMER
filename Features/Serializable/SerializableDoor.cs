@@ -37,15 +37,9 @@ public class SerializableDoor : SerializableObject
 		_prevType = DoorType;
 		SetupDoor(doorVariant);
 		if (doorVariant.TryGetComponent(out SpawnableStructure structure))
-		{
 			StructureTransformSync.Attach(structure);
-			NetworkServer.UnSpawn(instance);
-			NetworkServer.Spawn(instance);
-		}
-		else
-		{
-			SendTransformUpdate(doorVariant);
-		}
+
+		StructureTransformSync.SpawnOrSync(instance);
 
 		return instance;
 	}
@@ -120,26 +114,6 @@ public class SerializableDoor : SerializableObject
 
 			return prefab;
 		}
-	}
-
-	private static void SendTransformUpdate(DoorVariant doorVariant)
-	{
-		if (!doorVariant.TryGetComponent(out NetworkIdentity identity) || identity.netId == 0)
-			return;
-
-		Transform transform = doorVariant.transform;
-		NetworkServer.SendToReadyObservers(identity, new SpawnMessage
-		{
-			netId = identity.netId,
-			isLocalPlayer = false,
-			isOwner = false,
-			sceneId = identity.sceneId,
-			assetId = identity.assetId,
-			position = transform.localPosition,
-			rotation = transform.localRotation,
-			scale = transform.localScale,
-			payload = default,
-		});
 	}
 
 	public override bool RequiresReloading => DoorType != _prevType || base.RequiresReloading;

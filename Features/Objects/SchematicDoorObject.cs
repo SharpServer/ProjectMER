@@ -72,20 +72,22 @@ public class SchematicDoorObject : MonoBehaviour
         _lastRotation = rotation;
         _lastScale = scale;
 
-        RespawnDoorAtMarker();
+        MoveDoorToMarker();
     }
 
-    private void RespawnDoorAtMarker()
+    private void MoveDoorToMarker()
     {
         if (DoorGameObject == null)
             return;
 
-        NetworkServer.UnSpawn(DoorGameObject);
-        DoorGameObject.transform.SetPositionAndRotation(transform.position, transform.rotation);
-        DoorGameObject.transform.localScale = transform.lossyScale;
+        Transform target = transform;
+        DoorGameObject.transform.SetPositionAndRotation(target.position, target.rotation);
+        DoorGameObject.transform.localScale = target.lossyScale;
         if (DoorGameObject.TryGetComponent(out NetworkIdentity doorIdentity))
+        {
             StructureTransformSync.Attach(doorIdentity);
-        NetworkServer.Spawn(DoorGameObject);
+            StructureTransformSync.SpawnOrSync(DoorGameObject);
+        }
     }
 
     private void OnDestroy()

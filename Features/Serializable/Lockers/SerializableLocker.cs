@@ -104,8 +104,7 @@ public class SerializableLocker : SerializableObject
 		}
 
 		_prevType = LockerType;
-		NetworkServer.UnSpawn(locker.gameObject);
-		NetworkServer.Spawn(locker.gameObject);
+		StructureTransformSync.SpawnOrSync(locker.gameObject);
 
 		Timing.CallDelayed(0.25f, () =>
 		{

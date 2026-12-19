@@ -28,6 +28,8 @@ internal static class TeleportHelper
 	private const float PlayerRadiusPadding = 0.05f;
 	private const float MinimumSweepStep = 0.2f;
 	private const int MaxSweepSamples = 8;
+	// Discontinuous moves (shaft transfers, position overrides) never traversed the intermediate pads.
+	private const float MaxSweepDistance = 2f;
 	private static readonly float[] VerticalSampleHeights = [0f, 0.9f, 1.7f];
 
 	// Unity instance IDs avoid Mirror netId reuse; life IDs distinguish role changes and guard
@@ -266,7 +268,7 @@ internal static class TeleportHelper
 		BoxCollider? targetCollider,
 		float cooldown)
 	{
-		Vector3 exitPosition = GetExitPosition(targetTransform, targetCollider);
+		Vector3 exitPosition = GetExitPosition(targetTransform, targetCollider, GetPlayerRadius(fpcRole));
 		if (!hub.TryOverridePosition(exitPosition))
 			return false;
 
@@ -342,19 +344,24 @@ internal static class TeleportHelper
 		return false;
 	}
 
+	private static Vector3 HalfSize(BoxCollider box)
+	{
+		Vector3 size = box.size;
+		return new Vector3(Mathf.Abs(size.x), Mathf.Abs(size.y), Mathf.Abs(size.z)) * 0.5f;
+	}
+
 	private static bool Contains(BoxCollider box, Vector3 worldPoint, float playerRadius)
 	{
-		// InverseTransformPoint divides out position, rotation and (parent) scale, so comparing against
-		// the local half-size is a correct oriented-bounding-box test for any transform hierarchy.
-		Vector3 local = box.transform.InverseTransformPoint(worldPoint) - box.center;
-		Vector3 half = box.size * 0.5f;
-		if (Mathf.Abs(local.x) <= Mathf.Abs(half.x) &&
-		    Mathf.Abs(local.y) <= Mathf.Abs(half.y) &&
-		    Mathf.Abs(local.z) <= Mathf.Abs(half.z))
-			return true;
-
-		Vector3 closestPoint = box.ClosestPoint(worldPoint);
-		return (closestPoint - worldPoint).sqrMagnitude <= playerRadius * playerRadius;
+		// Use the live transform for both containment and radius. Physics may still hold the
+		// previous pose until its next sync, particularly after moving a schematic.
+		Transform transform = box.transform;
+		Vector3 local = transform.InverseTransformPoint(worldPoint) - box.center;
+		Vector3 half = HalfSize(box);
+		Vector3 nearest = new(
+			Mathf.Clamp(local.x, -half.x, half.x),
+			Mathf.Clamp(local.y, -half.y, half.y),
+			Mathf.Clamp(local.z, -half.z, half.z));
+		return (transform.TransformPoint(box.center + nearest) - worldPoint).sqrMagnitude <= playerRadius * playerRadius;
 	}
 
 	private static float GetPlayerRadius(IFpcRole fpcRole)
@@ -393,7 +400,9 @@ internal static class TeleportHelper
 		if (motionSample.FixedTime == fixedTime)
 			return motionSample;
 
-		motionSample.PreviousPosition = motionSample.CurrentPosition;
+		motionSample.PreviousPosition = (currentPosition - motionSample.CurrentPosition).sqrMagnitude > MaxSweepDistance * MaxSweepDistance
+			? currentPosition
+			: motionSample.CurrentPosition;
 		motionSample.CurrentPosition = currentPosition;
 		motionSample.FixedTime = fixedTime;
 		PlayerMotionSamples[hubInstanceId] = motionSample;
@@ -411,23 +420,28 @@ internal static class TeleportHelper
 		};
 	}
 
-	private static Vector3 GetExitPosition(Transform targetTransform, BoxCollider? targetCollider)
+	private static Vector3 GetExitPosition(Transform targetTransform, BoxCollider? targetCollider, float radius)
 	{
-		Vector3 forward = Quaternion.Euler(0f, targetTransform.eulerAngles.y, 0f) * Vector3.forward;
-		Vector3 right = Quaternion.Euler(0f, targetTransform.eulerAngles.y, 0f) * Vector3.right;
-		Vector3 origin = targetCollider != null ? targetCollider.bounds.center : targetTransform.position;
-		float triggerExtent = targetCollider != null ? GetProjectedExtent(targetCollider.bounds.extents, forward) : 0f;
+		Quaternion yaw = Quaternion.Euler(0f, targetTransform.eulerAngles.y, 0f);
+		Vector3 forward = yaw * Vector3.forward;
+		Vector3 right = yaw * Vector3.right;
+		if (targetCollider == null)
+			return targetTransform.position + forward * ExitMargin;
 
-		return origin +
-		       forward * Mathf.Max(ExitMargin, triggerExtent + ExitMargin) +
-		       right * GetArrivalSideOffset(targetTransform.GetInstanceID());
+		Transform frame = targetCollider.transform;
+		Vector3 origin = frame.TransformPoint(targetCollider.center);
+		Vector3 half = HalfSize(targetCollider);
+		float depth = GetProjectedExtent(frame, half, forward);
+		float lateralRoom = Mathf.Max(0f, GetProjectedExtent(frame, half, right) - radius);
+		float offset = Mathf.Clamp(GetArrivalSideOffset(targetTransform.GetInstanceID()), -lateralRoom, lateralRoom);
+		return origin + forward * (depth + Mathf.Max(ExitMargin, radius)) + right * offset;
 	}
 
-	private static float GetProjectedExtent(Vector3 extents, Vector3 direction)
+	private static float GetProjectedExtent(Transform frame, Vector3 half, Vector3 direction)
 	{
-		return Mathf.Abs(direction.x) * extents.x +
-		       Mathf.Abs(direction.y) * extents.y +
-		       Mathf.Abs(direction.z) * extents.z;
+		return Mathf.Abs(Vector3.Dot(frame.TransformVector(Vector3.right), direction)) * half.x +
+		       Mathf.Abs(Vector3.Dot(frame.TransformVector(Vector3.up), direction)) * half.y +
+		       Mathf.Abs(Vector3.Dot(frame.TransformVector(Vector3.forward), direction)) * half.z;
 	}
 
 	private static float GetArrivalSideOffset(int targetId)

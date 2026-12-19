@@ -102,11 +102,5 @@ public class SerializablePrefabMarker : SerializableObject, IIndicatorDefinition
     }
 
     private static void ResyncNetworkObject(GameObject gameObject)
-    {
-        if (!gameObject.TryGetComponent<NetworkIdentity>(out _))
-            return;
-
-        NetworkServer.UnSpawn(gameObject);
-        NetworkServer.Spawn(gameObject);
-    }
+        => StructureTransformSync.SpawnOrSync(gameObject);
 }
